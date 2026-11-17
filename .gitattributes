@@ -1,0 +1,7 @@
+# Line-ending guard: these files are consumed by Linux (sh/nginx) inside the
+# container. Windows checkouts with core.autocrlf=true would otherwise write CRLF
+# and break `#!/bin/sh` ("no such file or directory") or nginx directives.
+*.sh                      text eol=lf
+Dockerfile*               text eol=lf
+.dockerignore             text eol=lf
+deploy-lan/nginx/*.conf   text eol=lf

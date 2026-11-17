@@ -8,3 +8,6 @@ docs
 !README.md
 .env
 .env.*
+deploy-lan/.env
+deploy-lan/README.md
+deploy-lan/screenshots

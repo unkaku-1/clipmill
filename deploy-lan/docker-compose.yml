@@ -1,0 +1,53 @@
+# ClipMill - LAN deployment with HTTPS and persistent Docker volumes.
+#
+#   cd deploy-lan
+#   docker compose up -d --build      # or: .\manage.ps1 up
+#
+# Volumes (survive `docker compose down`, `--force-recreate` and host reboots):
+#   clipmill_web    the served SPA bundle (/usr/share/nginx/html)
+#   clipmill_certs  TLS certificate + key   (/etc/nginx/certs)
+#
+# Application data (projects, imported photos/videos) is NOT stored here: ClipMill
+# runs entirely in the browser and keeps its data in that browser's IndexedDB.
+
+name: clipmill
+
+services:
+  clipmill:
+    build:
+      context: ..
+      dockerfile: Dockerfile.lan
+    image: clipmill:lan
+    container_name: clipmill
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Shanghai
+    ports:
+      # Bind every interface - loopback-only binding is the usual reason a
+      # container is unreachable from other LAN machines.
+      - "0.0.0.0:${CLIPMILL_HTTP_PORT:-80}:80"
+      - "0.0.0.0:${CLIPMILL_HTTPS_PORT:-443}:443"
+    volumes:
+      - clipmill_web:/usr/share/nginx/html
+      - clipmill_certs:/etc/nginx/certs
+    networks:
+      - clipmill-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  clipmill_web:
+    name: clipmill_web
+  clipmill_certs:
+    name: clipmill_certs
+
+networks:
+  clipmill-net:
+    name: clipmill-net
+    driver: bridge
