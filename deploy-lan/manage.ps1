@@ -3,14 +3,14 @@
 
     .\manage.ps1 up         build (if needed) and start, then print the LAN URL
     .\manage.ps1 rebuild    rebuild the image and roll the new bundle into the volume
-    .\manage.ps1 down       stop and remove the container (volumes are kept)
+    .\manage.ps1 down       stop and remove the container (volume is kept)
     .\manage.ps1 ps         container status
     .\manage.ps1 logs       follow container logs
-    .\manage.ps1 cert       show the active certificate (SAN + validity)
-    .\manage.ps1 purge      remove container AND persistent volumes (drops certs + bundle)
+    .\manage.ps1 purge      remove container AND the persistent volume (bundle)
+    .\manage.ps1 url        print the access URLs
 #>
 param(
-  [ValidateSet("up", "rebuild", "down", "ps", "logs", "cert", "purge", "url")]
+  [ValidateSet("up", "rebuild", "down", "ps", "logs", "purge", "url")]
   [string]$Action = "up"
 )
 
@@ -32,21 +32,16 @@ function Get-LanIp {
   return $ip
 }
 
-$httpsPort = [int](Read-EnvValue "CLIPMILL_HTTPS_PORT" "443")
-$httpPort = [int](Read-EnvValue "CLIPMILL_HTTP_PORT" "80")
+$port = [int](Read-EnvValue "CLIPMILL_PORT" "9000")
 
 function Show-Url {
   $ip = Get-LanIp
-  $suffix = if ($httpsPort -eq 443) { "" } else { ":$httpsPort" }
-  $httpSuffix = if ($httpPort -eq 80) { "" } else { ":$httpPort" }
   Write-Host ""
-  Write-Host "  Local  : https://localhost$suffix/" -ForegroundColor Green
-  if ($ip) { Write-Host "  LAN    : https://${ip}$suffix/  <- share this one" -ForegroundColor Green }
-  if ($ip) { Write-Host "  Redirect: http://${ip}${httpSuffix}/  ->  HTTPS" }
+  Write-Host "  Local  : http://localhost:$port/" -ForegroundColor Green
+  if ($ip) { Write-Host "  LAN    : http://${ip}:$port/  <- share this one" -ForegroundColor Green }
   Write-Host ""
-  Write-Host "  Self-signed certificate: the browser shows a warning once, click" -ForegroundColor Yellow
-  Write-Host "  'Advanced -> Proceed' (Chrome/Edge) or accept the exception (Firefox)." -ForegroundColor Yellow
-  Write-Host "  HTTPS is required for video export (WebCodecs needs a secure context)." -ForegroundColor Yellow
+  Write-Host "  Plain HTTP: no certificate warning. Note that video export (WebCodecs)" -ForegroundColor Yellow
+  Write-Host "  needs a secure context - see deploy-lan/README.md for the trade-off." -ForegroundColor Yellow
   Write-Host ""
 }
 
@@ -72,19 +67,13 @@ switch ($Action) {
   }
   "down" {
     docker @compose down
-    Write-Host "ClipMill stopped. Persistent volumes clipmill_web / clipmill_certs kept."
+    Write-Host "ClipMill stopped. Persistent volume clipmill_web kept."
   }
   "ps" { docker @compose ps; Show-Url }
   "logs" { docker @compose logs -f --tail 100 }
-  "cert" {
-    $san = Read-EnvValue "CLIPMILL_CERT_SAN" "(unset)"
-    Write-Host "Configured SAN : $san"
-    Write-Host "Server-side cert:"
-    docker exec clipmill sh -c 'openssl x509 -in /etc/nginx/certs/clipmill.crt -noout -subject -dates -ext subjectAltName' 2>$null
-  }
   "purge" {
     docker @compose down -v
-    Write-Host "ClipMill removed together with volumes clipmill_web / clipmill_certs." -ForegroundColor Yellow
+    Write-Host "ClipMill removed together with volume clipmill_web." -ForegroundColor Yellow
   }
   "url" { Show-Url }
 }
