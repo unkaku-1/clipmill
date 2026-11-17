@@ -3,14 +3,15 @@
 
     .\manage.ps1 up         build (if needed) and start, then print the LAN URL
     .\manage.ps1 rebuild    rebuild the image and roll the new bundle into the volume
-    .\manage.ps1 down       stop and remove the container (volume is kept)
+    .\manage.ps1 down       stop and remove the container (volumes are kept)
     .\manage.ps1 ps         container status
     .\manage.ps1 logs       follow container logs
-    .\manage.ps1 purge      remove container AND the persistent volume (bundle)
+    .\manage.ps1 cert       show the active certificate (SAN + validity)
+    .\manage.ps1 purge      remove container AND persistent volumes (drops certs + bundle)
     .\manage.ps1 url        print the access URLs
 #>
 param(
-  [ValidateSet("up", "rebuild", "down", "ps", "logs", "purge", "url")]
+  [ValidateSet("up", "rebuild", "down", "ps", "logs", "cert", "purge", "url")]
   [string]$Action = "up"
 )
 
@@ -37,11 +38,12 @@ $port = [int](Read-EnvValue "CLIPMILL_PORT" "9000")
 function Show-Url {
   $ip = Get-LanIp
   Write-Host ""
-  Write-Host "  Local  : http://localhost:$port/" -ForegroundColor Green
-  if ($ip) { Write-Host "  LAN    : http://${ip}:$port/  <- share this one" -ForegroundColor Green }
+  Write-Host "  Local  : https://localhost:$port/" -ForegroundColor Green
+  if ($ip) { Write-Host "  LAN    : https://${ip}:$port/  <- share this one" -ForegroundColor Green }
   Write-Host ""
-  Write-Host "  Plain HTTP: no certificate warning. Note that video export (WebCodecs)" -ForegroundColor Yellow
-  Write-Host "  needs a secure context - see deploy-lan/README.md for the trade-off." -ForegroundColor Yellow
+  Write-Host "  Self-signed certificate: the browser shows a warning once, click" -ForegroundColor Yellow
+  Write-Host "  'Advanced -> Proceed' (Chrome/Edge) or accept the exception (Firefox)." -ForegroundColor Yellow
+  Write-Host "  HTTPS is required for video export (WebCodecs needs a secure context)." -ForegroundColor Yellow
   Write-Host ""
 }
 
@@ -67,13 +69,19 @@ switch ($Action) {
   }
   "down" {
     docker @compose down
-    Write-Host "ClipMill stopped. Persistent volume clipmill_web kept."
+    Write-Host "ClipMill stopped. Persistent volumes clipmill_web / clipmill_certs kept."
   }
   "ps" { docker @compose ps; Show-Url }
   "logs" { docker @compose logs -f --tail 100 }
+  "cert" {
+    $san = Read-EnvValue "CLIPMILL_CERT_SAN" "(unset)"
+    Write-Host "Configured SAN : $san"
+    Write-Host "Server-side cert:"
+    docker exec clipmill sh -c 'openssl x509 -in /etc/nginx/certs/clipmill.crt -noout -subject -dates -ext subjectAltName' 2>$null
+  }
   "purge" {
     docker @compose down -v
-    Write-Host "ClipMill removed together with volume clipmill_web." -ForegroundColor Yellow
+    Write-Host "ClipMill removed together with volumes clipmill_web / clipmill_certs." -ForegroundColor Yellow
   }
   "url" { Show-Url }
 }

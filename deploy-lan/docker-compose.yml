@@ -1,14 +1,15 @@
-# ClipMill - LAN deployment (plain HTTP on one port, persistent Docker volume).
+# ClipMill - LAN deployment (self-signed HTTPS on one port, persistent Docker volumes).
 #
 #   cd deploy-lan
 #   docker compose up -d --build      # or: .\manage.ps1 up
 #
-# Published port: 0.0.0.0:${CLIPMILL_PORT:-9000}  ->  container nginx :80
-#   No TLS: the browser is not asked to trust a self-signed certificate.
-#   Trade-off: WebCodecs video export needs a secure context, see README.
+# Published port: 0.0.0.0:${CLIPMILL_PORT:-9000}  ->  container nginx :443 (TLS)
+#   One port only: https://<LAN-IP>:9000/  (no 80/443 bindings, no HTTP port).
+#   The certificate is self-signed, so every browser has to accept the warning once.
 #
-# Volume (survives `docker compose down`, `--force-recreate` and host reboots):
+# Volumes (survive `docker compose down`, `--force-recreate` and host reboots):
 #   clipmill_web    the served SPA bundle (/usr/share/nginx/html)
+#   clipmill_certs  TLS certificate + key   (/etc/nginx/certs)
 #
 # Application data (projects, imported photos/videos) is NOT stored here: ClipMill
 # runs entirely in the browser and keeps its data in that browser's IndexedDB.
@@ -23,17 +24,21 @@ services:
     image: clipmill:lan
     container_name: clipmill
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
       - TZ=Asia/Shanghai
     ports:
       # Bind every interface - loopback-only binding is the usual reason a
       # container is unreachable from other LAN machines.
-      - "0.0.0.0:${CLIPMILL_PORT:-9000}:80"
+      - "0.0.0.0:${CLIPMILL_PORT:-9000}:443"
     volumes:
       - clipmill_web:/usr/share/nginx/html
+      - clipmill_certs:/etc/nginx/certs
     networks:
       - clipmill-net
     healthcheck:
+      # nginx also answers plain HTTP on :80 inside the container, only for this probe.
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
       interval: 30s
       timeout: 3s
@@ -43,6 +48,8 @@ services:
 volumes:
   clipmill_web:
     name: clipmill_web
+  clipmill_certs:
+    name: clipmill_certs
 
 networks:
   clipmill-net:
