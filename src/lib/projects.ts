@@ -7,6 +7,8 @@ import { flushSave, summarize, useEditor } from "@/store/editor";
 import { transport } from "@/engine/transport";
 import { computeLayout } from "@/engine/timeline";
 import { uid } from "@/lib/util";
+import { detachTelemetry } from "@/lib/telemetry";
+import { syncHash } from "@/lib/router";
 
 export function styleRefs(p: Pick<Project, "style">): ID[] {
   const b = p.style.brand;
@@ -19,6 +21,8 @@ export async function openProject(id: ID): Promise<boolean> {
   const assets = await getAssets([...new Set([...p.library, ...styleRefs(p)])]);
   useEditor.getState().open(p, assets);
   seekToPreview(p, Object.fromEntries(assets.map((a) => [a.id, a])));
+  const want = `#/p/${p.id}`;
+  if (location.hash !== want) syncHash(want);
   return true;
 }
 
@@ -68,8 +72,12 @@ export async function renameProject(id: ID, name: string) {
 }
 
 export async function leaveEditor() {
+  await detachTelemetry();
   await flushSave();
   useEditor.getState().close();
+  if (typeof location !== "undefined" && location.hash.startsWith("#/p/")) {
+    syncHash("");
+  }
 }
 
 export async function saveStyleAsPreset(name: string, style: Project["style"], isDefault: boolean): Promise<StylePreset> {

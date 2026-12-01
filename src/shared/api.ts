@@ -198,6 +198,11 @@ export interface AdminUserRow {
   usingDefaultPassword: boolean;
 }
 
+export interface AdminUsersResult {
+  users: AdminUserRow[];
+  stats: UserStatsRow[];
+}
+
 export interface ServerError {
   error: {
     code: string;

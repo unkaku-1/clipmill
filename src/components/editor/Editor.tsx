@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { ArrowLeft, Check, Download, Layers, LoaderCircle, Settings2, TriangleAlert, WandSparkles } from "lucide-react";
+import { ArrowLeft, Check, Clock3, Download, Layers, LoaderCircle, Settings2, TriangleAlert, WandSparkles } from "lucide-react";
 import { useEditor, useLayout } from "@/store/editor";
 import { transport } from "@/engine/transport";
 import { leaveEditor } from "@/lib/projects";
@@ -16,6 +16,7 @@ import { useDialogs } from "@/components/editor/dialogs";
 import { ExportDialog, OneClickDialog, SubtitlesDialog } from "@/components/editor/EditorDialogs";
 import { useEditorShortcuts } from "@/components/editor/shortcuts";
 import { buildFontTasks, preloadProjectFonts } from "@/lib/preload";
+import { attachTelemetry, detachTelemetry, formatActiveClock, useTelemetry } from "@/lib/telemetry";
 
 export function Editor() {
   const project = useEditor((s) => s.project)!;
@@ -25,6 +26,8 @@ export function Editor() {
   const panel = useEditor((s) => s.panel);
   const saveState = useEditor((s) => s.saveState);
   const exporting = useEditor((s) => s.exporting);
+  const activeMs = useTelemetry((s) => s.activeMs);
+  const telemetryRunning = useTelemetry((s) => s.running);
   const dialog = useDialogs((s) => s.dialog);
   const openDialog = useDialogs((s) => s.open);
   const closeDialog = useDialogs((s) => s.close);
@@ -40,6 +43,14 @@ export function Editor() {
   const textCount = project.texts.length + project.groups.length + project.subtitles.top.length + project.subtitles.bottom.length;
 
   useEditorShortcuts();
+
+  useEffect(() => {
+    void attachTelemetry(project.id, project.name);
+    return () => {
+      void detachTelemetry();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
 
   // Keep the transport in sync with the computed duration.
   useEffect(() => {
@@ -88,6 +99,15 @@ export function Editor() {
             {saveState === "pending" ? <LoaderCircle size={12} className="animate-spin" /> : saveState === "saved" ? <Check size={12} className="text-moss" /> : null}
             {saveLabel}
           </span>
+          {telemetryRunning && (
+            <span
+              className="flex items-center gap-1 rounded border border-line/70 px-1.5 py-0.5"
+              title="仅统计前台且有操作的编辑时间；连续 2 分钟无操作自动暂停。导出等待单独计入。"
+            >
+              <Clock3 size={11} className="text-safelight" />
+              <span className="font-mono">{formatActiveClock(activeMs)}</span>
+            </span>
+          )}
         </div>
         <div className="flex-1" />
         {warning && (

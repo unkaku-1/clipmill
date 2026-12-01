@@ -265,7 +265,7 @@ export function Segmented<T extends string>({
           title={o.title}
           onClick={() => onChange(o.id)}
           className={clsx(
-            "flex flex-1 items-center justify-center gap-1 rounded-[5px] transition-colors duration-150",
+            "flex flex-1 items-center justify-center gap-1 rounded-[5px] px-2 whitespace-nowrap transition-colors duration-150",
             size === "sm" ? "h-6 text-[11px]" : "h-[26px] text-xs",
             value === o.id ? "bg-ink-4 text-paper shadow-[inset_0_-1.5px_0_#FF5A36]" : "text-fog hover:text-mist",
           )}
