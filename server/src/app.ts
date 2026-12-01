@@ -6,7 +6,7 @@ import { loadLdapConfig } from "./settings";
 import { testLdapConnection, testLdapLogin } from "./ldap";
 import { startActivity, beatActivity, stopActivity } from "./activity";
 import { reportProduction, setManualEstimate } from "./productions";
-import { parseRange, myStats, adminOverview, queryProductions, allProductions } from "./stats";
+import { parseRange, myStats, adminOverview, queryProductions, allProductions, userStats } from "./stats";
 import { productionsCsv } from "./csv";
 import {
   addLocalUser,
@@ -153,7 +153,8 @@ export function createApp(db: Db) {
   /* Admin: users ------------------------------------------------------- */
 
   router.add("GET", "/api/admin/users", "admin", (ctx) => {
-    sendJson(ctx.res, 200, { users: listUsers(db) });
+    const range = parseRange(ctx.url);
+    sendJson(ctx.res, 200, { users: listUsers(db), stats: userStats(db, range) });
   });
 
   router.add("POST", "/api/admin/users", "admin", async (ctx) => {
@@ -210,8 +211,10 @@ export function createApp(db: Db) {
 
   router.add("GET", "/api/admin/productions", "admin", (ctx) => {
     const range = parseRange(ctx.url);
-    const page = Math.max(1, Math.floor(Number(ctx.url.searchParams.get("page") || 1)));
-    const pageSize = Math.min(200, Math.max(1, Math.floor(Number(ctx.url.searchParams.get("pageSize") || 50))));
+    const pageRaw = Number(ctx.url.searchParams.get("page") || 1);
+    const pageSizeRaw = Number(ctx.url.searchParams.get("pageSize") || 50);
+    const page = Number.isFinite(pageRaw) ? Math.max(1, Math.floor(pageRaw)) : 1;
+    const pageSize = Number.isFinite(pageSizeRaw) ? Math.min(200, Math.max(1, Math.floor(pageSizeRaw))) : 50;
     const userIdRaw = ctx.url.searchParams.get("userId");
     const userId = userIdRaw ? Number(userIdRaw) : undefined;
     if (userId !== undefined && (!Number.isInteger(userId) || userId <= 0)) throw new HttpError(400, "invalid_input", "用户筛选不正确");
