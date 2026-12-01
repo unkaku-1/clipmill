@@ -256,6 +256,7 @@ SAN）。若想强制重签：`docker volume rm clipmill_certs` 后重新 `up -d
 | 导出按钮灰 | 必须用 `https://` 访问并接受证书；WebCodecs 需要安全上下文 |
 | 改前端但页面没变 | `.\manage.ps1 rebuild` 后 Ctrl+F5 |
 | 容器反复重启 | `.\manage.ps1 logs` 看证书目录、数据库卷权限或端口冲突 |
+| API 日志出现 `ExperimentalWarning: SQLite` | Node 22 内置 `node:sqlite` 的提示，不影响使用；不是错误 |
 
 健康检查：
 
