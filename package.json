@@ -1,19 +1,23 @@
 {
   "name": "clipmill",
   "private": true,
-  "version": "1.0.0",
-  "description": "ClipMill - a browser-based video editor that auto-assembles fixed-pattern videos (intro, title, grouped photos, captions, subtitles, outro) and exports 60fps 1080p/4K MP4.",
+  "version": "1.1.0",
+  "description": "ClipMill enterprise edition: browser-based fixed-pattern video editor with LDAP login, per-user storage and work-hour saving statistics.",
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@11.25.0",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000 --strictPort",
-    "build": "tsc -p tsconfig.json && vite build",
+    "dev:api": "tsx watch server/src/index.ts",
+    "build": "pnpm check && vite build && pnpm build:api",
+    "build:api": "esbuild server/src/index.ts server/src/cli.ts --bundle --platform=node --format=esm --target=node22 --outdir=server/dist --external:ldapts",
+    "start:api": "node server/dist/index.js",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
-    "check": "tsc -p tsconfig.json && tsc -p tsconfig.node.json"
+    "test": "node --import tsx --test server/test/*.test.ts",
+    "check": "tsc -p tsconfig.json && tsc -p tsconfig.node.json && tsc -p server/tsconfig.json"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.0",
@@ -30,6 +34,7 @@
     "clsx": "2.1.1",
     "idb": "8.0.4",
     "immer": "11.2.10",
+    "ldapts": "^9.3.6",
     "lucide-react": "1.73.0",
     "mediabunny": "1.66.0",
     "react": "19.3.1",
@@ -38,12 +43,14 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
+    "@types/node": "22.20.5",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "esbuild": "^0.28.2",
     "tailwindcss": "4.3.5",
+    "tsx": "^4.23.15",
     "typescript": "5.9.3",
-    "vite": "8.3.8",
-    "@types/node": "22.20.5"
+    "vite": "8.3.8"
   }
 }
