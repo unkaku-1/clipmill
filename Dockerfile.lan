@@ -26,7 +26,7 @@ RUN cd dist \
  && echo "CLIPMILL_BUILD_ID=$(cat .build-id)"
 
 # ---- serve ---------------------------------------------------------------
-FROM nginx:1.27-alpine
+FROM nginx:1.30.7-alpine
 RUN apk add --no-cache openssl
 
 COPY --from=build /app/dist /opt/clipmill/dist
