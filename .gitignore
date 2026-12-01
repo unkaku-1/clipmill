@@ -12,3 +12,5 @@ deploy/certs/
 
 # local dev scratch (screenshots, test scripts)
 assets-src/
+.data*/
+deploy-lan/backups/

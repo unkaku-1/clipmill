@@ -13,7 +13,7 @@ import { Stage } from "@/components/editor/Stage";
 import { DEFAULT_PANE_LAYOUT, LEFT_MAX, LEFT_MIN, RIGHT_MAX, RIGHT_MIN, TIMELINE_MIN, Splitter, usePaneLayout } from "@/components/editor/Splitter";
 import { Timeline } from "@/components/timeline/Timeline";
 import { useDialogs } from "@/components/editor/dialogs";
-import { ExportDialog, OneClickDialog, SubtitlesDialog } from "@/components/editor/Dialogs";
+import { ExportDialog, OneClickDialog, SubtitlesDialog } from "@/components/editor/EditorDialogs";
 import { useEditorShortcuts } from "@/components/editor/shortcuts";
 import { buildFontTasks, preloadProjectFonts } from "@/lib/preload";
 
@@ -208,3 +208,5 @@ function ProjectName() {
     />
   );
 }
+
+
