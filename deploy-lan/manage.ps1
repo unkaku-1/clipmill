@@ -7,11 +7,12 @@
     .\manage.ps1 ps         container status
     .\manage.ps1 logs       follow container logs
     .\manage.ps1 cert       show the active certificate (SAN + validity)
-    .\manage.ps1 purge      remove container AND persistent volumes (drops certs + bundle)
+    .\manage.ps1 purge      remove container AND persistent volumes (drops certs, bundle, accounts, statistics)
+    .\manage.ps1 backup     copy the SQLite database into deploy-lan\backups
     .\manage.ps1 url        print the access URLs
 #>
 param(
-  [ValidateSet("up", "rebuild", "down", "ps", "logs", "cert", "purge", "url")]
+  [ValidateSet("up", "rebuild", "down", "ps", "logs", "cert", "purge", "url", "backup")]
   [string]$Action = "up"
 )
 
@@ -69,7 +70,7 @@ switch ($Action) {
   }
   "down" {
     docker @compose down
-    Write-Host "ClipMill stopped. Persistent volumes clipmill_web / clipmill_certs kept."
+    Write-Host "ClipMill stopped. Persistent volumes clipmill_web / clipmill_certs / clipmill_data kept."
   }
   "ps" { docker @compose ps; Show-Url }
   "logs" { docker @compose logs -f --tail 100 }
@@ -81,7 +82,19 @@ switch ($Action) {
   }
   "purge" {
     docker @compose down -v
-    Write-Host "ClipMill removed together with volumes clipmill_web / clipmill_certs." -ForegroundColor Yellow
+    Write-Host "ClipMill removed together with volumes clipmill_web / clipmill_certs / clipmill_data (accounts and statistics)." -ForegroundColor Yellow
+  }
+  "backup" {
+    $ts = Get-Date -Format "yyyyMMdd-HHmmss"
+    $remote = "/data/backup-$ts.db"
+    New-Item -ItemType Directory -Force "backups" | Out-Null
+    docker @compose exec -T api node server/dist/cli.js backup $remote
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    docker cp "clipmill-api:${remote}" "backups/clipmill-$ts.db"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    docker @compose exec -T api rm -f $remote | Out-Null
+    Write-Host "Database backed up to deploy-lan\backups\clipmill-$ts.db" -ForegroundColor Green
+    Write-Host "Back up /data/clipmill.secret too if you set no CLIPMILL_SECRET (needed to decrypt the LDAP bind password)." -ForegroundColor Yellow
   }
   "url" { Show-Url }
 }

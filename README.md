@@ -6,6 +6,11 @@ ClipMill 是一个**完全在浏览器里运行**的自动剪辑工具，专门�
 
 你只需要把照片按主题分好组、把 Logo 和片头片尾配一次，以后每次导入新照片，点一下「一键成片」，就能导出 **60 帧 1080P 或 4K** 的 MP4。所有素材只保存在你自己的电脑浏览器里（IndexedDB），不上传任何服务器。
 
+> **企业数据统计版（当前分支）**：增加 LDAP 登录、管理员后台与「削减工时效果统计」。
+> 素材仍然只存在本机；服务端只保存账号、设置和成片元数据（工程名、时长、编辑耗时等）。
+> 部署方式见 [deploy-lan/README.md](deploy-lan/README.md)。初始管理员为 `admin / clipmill`，
+> 首次登录后请立即修改。纯静态部署（GitHub Pages）不包含登录与统计功能。
+
 ![编辑器界面](docs/screenshot-editor.jpg)
 
 ![示例工程抽帧](docs/sample-frames.jpg)
@@ -56,10 +61,13 @@ docker compose up -d --build
 ```bash
 pnpm install
 pnpm dev        # http://localhost:3000
+pnpm dev:api    # 另开一个终端：企业版 API（http://127.0.0.1:8081）
 pnpm build      # 产物在 dist/，可直接放到任意静态服务器
 ```
 
-需要 Node.js 22+ 和 pnpm。构建产物是纯静态文件，Nginx、Caddy、Vercel、Netlify、GitHub Pages 都能直接托管。
+需要 Node.js 22.13+ 和 pnpm。企业版前端依赖 `/api`，本地开发请同时运行 `pnpm dev` 和
+`pnpm dev:api`；构建产物是纯静态文件，但需要与 API 服务同源部署。GitHub Pages 只能托管
+纯静态版，不能使用登录与统计。
 
 ### 方式三：GitHub Pages（免服务器、自动 HTTPS）
 
@@ -105,6 +113,8 @@ pnpm build      # 产物在 dist/，可直接放到任意静态服务器
 ## 数据与隐私
 
 - 照片、视频、音乐和工程都保存在当前浏览器的 **IndexedDB** 里，不会上传到任何服务器。
+- 企业版会按登录账号分库：同一台电脑换账号登录，工程列表互相看不到；旧版本机工程可在首页一键导入当前账号。
+- 企业版会上报**元数据**（登录账号、工程名称、成片数量、输出时长、有效编辑时长、导出耗时、分辨率、编码、文件大小）用于工时统计；手工自评可选。素材本身不会上传。
 - 换电脑、换浏览器或清理浏览器数据之前，请先把需要的成片导出。
 - 工程会自动保存；「工程」列表里可以复制或删除。
 
@@ -129,6 +139,14 @@ src/
 ├── db/                IndexedDB：工程、素材 Blob、模式预设
 ├── subtitles/         LRC / SRT 解析与双语拆分
 └── lib/               字体、工具、能力检测、示例工程
+```
+
+企业版在同一个仓库里额外增加：
+
+```
+server/                 Node 22 API：LDAP 登录、会话、设置、工时统计、SQLite
+src/shared/             前后端共用的基准公式与 API 类型
+deploy-lan/             企业版局域网部署（web + api + 自签 HTTPS）
 ```
 
 几个关键设计：

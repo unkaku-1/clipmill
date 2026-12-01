@@ -1,18 +1,19 @@
-# ClipMill - LAN deployment (self-signed HTTPS on one port, persistent Docker volumes).
+# ClipMill Enterprise - LAN deployment (self-signed HTTPS, one published port).
 #
 #   cd deploy-lan
 #   docker compose up -d --build      # or: .\manage.ps1 up
 #
-# Published port: 0.0.0.0:${CLIPMILL_PORT:-9000}  ->  container nginx :443 (TLS)
+# Published port: 0.0.0.0:${CLIPMILL_PORT:-9000}  ->  web nginx :443 (TLS)
 #   One port only: https://<LAN-IP>:9000/  (no 80/443 bindings, no HTTP port).
 #   The certificate is self-signed, so every browser has to accept the warning once.
 #
-# Volumes (survive `docker compose down`, `--force-recreate` and host reboots):
+# Volumes:
 #   clipmill_web    the served SPA bundle (/usr/share/nginx/html)
 #   clipmill_certs  TLS certificate + key   (/etc/nginx/certs)
+#   clipmill_data   SQLite database, LDAP secret and accounts (/data)  <-- BACK THIS UP
 #
-# Application data (projects, imported photos/videos) is NOT stored here: ClipMill
-# runs entirely in the browser and keeps its data in that browser's IndexedDB.
+# Media (photos, videos, music, project JSON) still lives in each user's browser
+# IndexedDB. The server stores accounts, settings and production metadata only.
 
 name: clipmill
 
@@ -21,6 +22,7 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile.lan
+      target: web
     image: clipmill:lan
     container_name: clipmill
     restart: unless-stopped
@@ -37,6 +39,9 @@ services:
       - clipmill_certs:/etc/nginx/certs
     networks:
       - clipmill-net
+    depends_on:
+      api:
+        condition: service_healthy
     healthcheck:
       # nginx also answers plain HTTP on :80 inside the container, only for this probe.
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
@@ -45,11 +50,42 @@ services:
       retries: 3
       start_period: 10s
 
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile.lan
+      target: api
+    image: clipmill-api:lan
+    container_name: clipmill-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Shanghai
+      - CLIPMILL_DATA_DIR=/data
+      - CLIPMILL_COOKIE_SECURE=true
+      - PORT=8081
+    volumes:
+      - clipmill_data:/data
+    networks:
+      - clipmill-net
+    # Not published to the host: only nginx reaches it over the compose network.
+    expose:
+      - "8081"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/api/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
 volumes:
   clipmill_web:
     name: clipmill_web
   clipmill_certs:
     name: clipmill_certs
+  clipmill_data:
+    name: clipmill_data
 
 networks:
   clipmill-net:
