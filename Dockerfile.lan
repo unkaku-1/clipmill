@@ -1,32 +1,32 @@
 # syntax=docker/dockerfile:1
 #
-# ClipMill LAN deployment image (self-signed HTTPS, single published port).
+# ClipMill Enterprise LAN image (self-signed HTTPS, single published port).
 #
-# Difference from the upstream Dockerfile: the built SPA is kept at
-# /opt/clipmill/dist inside the image, and a small entrypoint seeds/refreshes the
-# *persistent* web volume (/usr/share/nginx/html) from it. That way:
-#   * `docker compose down` / host reboot never loses the served site;
-#   * `docker compose up -d --build` rolls the new bundle into the existing volume;
-#   * nginx terminates TLS itself (self-signed, SAN from CLIPMILL_CERT_SAN),
-#     because WebCodecs export requires a secure context.
+# Targets:
+#   web  nginx: serves the SPA and proxies /api to the API container
+#   api  node:  LDAP auth, per-user statistics and SQLite
+#
+# The SPA is kept at /opt/clipmill/dist inside the image; the entrypoint seeds
+# and refreshes the *persistent* web volume from it. The API keeps its SQLite
+# database and encryption secret in the separate clipmill_data volume.
 #
 # ---- build ---------------------------------------------------------------
 FROM node:22-alpine AS build
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=clipmill-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
 
 # Content hash of the built bundle: lets the entrypoint decide whether the
 # persistent web volume is stale compared to the image.
 RUN cd dist \
- && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16 > .build-id \
- && echo "CLIPMILL_BUILD_ID=$(cat .build-id)"
+  && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16 > .build-id \
+  && echo "CLIPMILL_BUILD_ID=$(cat .build-id)"
 
-# ---- serve ---------------------------------------------------------------
-FROM nginx:1.30.7-alpine
+# ---- web ---------------------------------------------------------------
+FROM nginx:1.30.7-alpine AS web
 RUN apk add --no-cache openssl
 
 COPY --from=build /app/dist /opt/clipmill/dist
@@ -41,3 +41,30 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1
 
 ENTRYPOINT ["/usr/local/bin/clipmill-entrypoint.sh"]
+
+# ---- api ---------------------------------------------------------------
+FROM node:22-alpine AS api
+WORKDIR /app
+
+# Only the LDAP client is needed at runtime; keeping this separate from the
+# frontend avoids downloading React/fonts into the API image.
+COPY server/package.json ./server/package.json
+RUN --mount=type=cache,id=clipmill-npm,target=/root/.npm cd server && npm install --omit=dev --no-audit --no-fund
+
+COPY --from=build /app/server/dist ./server/dist
+
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8081 \
+    CLIPMILL_DATA_DIR=/data \
+    CLIPMILL_COOKIE_SECURE=true \
+    TZ=Asia/Shanghai
+
+RUN mkdir -p /data
+VOLUME ["/data"]
+EXPOSE 8081
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:8081/api/health >/dev/null || exit 1
+
+CMD ["node", "server/dist/index.js"]
