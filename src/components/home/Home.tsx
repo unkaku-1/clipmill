@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import {
+  BarChart3,
   Clapperboard,
   Copy,
+  DatabaseZap,
   Film,
   FolderOpen,
   HardDrive,
   Layers,
   Pencil,
   Plus,
+  Shield,
   Sparkles,
   Star,
   Trash2,
@@ -22,6 +25,10 @@ import { Button, IconButton, Select, TextInput } from "@/components/ui/controls"
 import { GithubIcon, Modal, Wordmark, toast } from "@/components/ui/feedback";
 import { capabilityWarning, detectCapabilities } from "@/lib/capabilities";
 import { formatBytes, formatDuration } from "@/lib/util";
+import { AuthMenu } from "@/components/auth/AuthMenu";
+import { useAuth } from "@/store/auth";
+import { navigate } from "@/lib/router";
+import { importLegacyData, legacyProjectCount } from "@/lib/legacy";
 
 const REPO_URL = "https://github.com/unkaku-1/clipmill";
 
@@ -54,6 +61,9 @@ export function Home() {
   const [renaming, setRenaming] = useState<ProjectSummary | null>(null);
   const [renameText, setRenameText] = useState("");
   const [storage, setStorage] = useState<{ usage?: number; quota?: number } | null>(null);
+  const [legacyCount, setLegacyCount] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const user = useAuth((s) => s.user);
   const caps = useMemo(detectCapabilities, []);
   const warning = capabilityWarning(caps);
 
@@ -62,6 +72,7 @@ export function Home() {
     setProjects(p);
     setPresets(m);
     setStorage(await storageEstimate());
+    setLegacyCount(await legacyProjectCount());
   };
 
   useEffect(() => {
@@ -96,22 +107,52 @@ export function Home() {
 
   const defaultPreset = presets.find((p) => p.isDefault);
 
+  const importLegacy = async () => {
+    setImporting(true);
+    try {
+      const result = await importLegacyData();
+      await refresh();
+      toast(`已导入 ${result.projects} 个旧工程到当前账号`, "success");
+    } catch (error) {
+      toast(`导入失败：${error instanceof Error ? error.message : error}`, "error", 6000);
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <div className="noise relative h-full overflow-y-auto">
       {/* Masthead */}
       <header className="sticky top-0 z-10 flex h-14 items-center justify-between border-b border-line/70 bg-ink-1/85 px-8 backdrop-blur">
         <Wordmark />
-        <div className="flex items-center gap-3 text-xs text-fog">
+        <div className="flex items-center gap-2 text-xs text-fog">
           {storage?.usage !== undefined && (
-            <span className="flex items-center gap-1.5" title="素材只保存在这台电脑的浏览器里">
+            <span className="hidden items-center gap-1.5 xl:flex" title="素材只保存在这台电脑的浏览器里">
               <HardDrive size={13} />
               本地已用 {formatBytes(storage.usage)}
               {storage.quota ? ` / ${formatBytes(storage.quota)}` : ""}
             </span>
           )}
-          <a href={REPO_URL} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-ink-4 hover:text-paper">
+          <button
+            onClick={() => navigate("#/stats")}
+            className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-mist transition-colors hover:bg-ink-4 hover:text-paper"
+          >
+            <BarChart3 size={14} /> 数据统计
+          </button>
+          {user?.role === "admin" && (
+            <button
+              onClick={() => navigate("#/admin")}
+              className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-mist transition-colors hover:bg-ink-4 hover:text-paper"
+            >
+              <Shield size={14} /> 管理后台
+            </button>
+          )}
+          <a href={REPO_URL} target="_blank" rel="noreferrer" className="hidden items-center gap-1.5 rounded-md px-2 py-1 hover:bg-ink-4 hover:text-paper lg:flex">
             <GithubIcon size={14} /> 开源仓库
           </a>
+          <div className="ml-1 border-l border-line pl-2">
+            <AuthMenu />
+          </div>
         </div>
       </header>
 
@@ -123,7 +164,7 @@ export function Home() {
             <div className="grid grid-cols-[1.25fr_1fr] gap-8 px-9 py-9">
               <div>
                 <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-safelight/40 bg-safelight/10 px-2.5 py-0.5 text-[11px] font-medium text-safelight">
-                  <span className="h-1.5 w-1.5 rounded-full bg-safelight" /> 设置一次，每期准时出片
+                  <Shield size={11} /> 企业数据统计版
                 </div>
                 <h1 className="mb-3 text-[34px] leading-[1.15] font-bold tracking-tight">
                   拖进照片，
@@ -131,7 +172,7 @@ export function Home() {
                   剩下的交给流水线。
                 </h1>
                 <p className="max-w-[460px] text-[13.5px] leading-relaxed text-mist">
-                  片头片尾、Logo、主题大标题、分组小标题、双语字幕都已就位。你只管分组和讲故事，导出 60 帧 1080P / 4K。
+                  片头片尾、Logo、主题大标题、分组小标题、双语字幕都已就位。你只管分组和讲故事，导出 60 帧 1080P / 4K；成片数量与节省工时自动进入团队看板。
                 </p>
                 <div className="mt-6 flex gap-2.5">
                   <Button variant="primary" size="lg" onClick={() => setNewOpen(true)}>
@@ -169,6 +210,19 @@ export function Home() {
                 <div className="font-medium">{warning}</div>
                 <div className="mt-0.5 text-xs text-amber/80">编辑和预览仍可使用；导出视频需要满足上述条件。</div>
               </div>
+            </div>
+          )}
+
+          {legacyCount > 0 && (
+            <div className="mb-8 flex flex-col gap-3 rounded-xl border border-safelight/35 bg-safelight/[0.06] px-4 py-3 text-[13px] text-mist sm:flex-row sm:items-center">
+              <DatabaseZap size={18} className="shrink-0 text-safelight" />
+              <div className="min-w-0 flex-1">
+                <div className="font-medium text-paper">检测到旧版本机工程（{legacyCount} 个）</div>
+                <div className="mt-0.5 text-xs text-fog">旧版数据没有账号归属。导入后会复制到当前账号，原数据保留不删。</div>
+              </div>
+              <Button variant="outline" onClick={() => void importLegacy()} disabled={importing}>
+                {importing ? "正在导入…" : "导入当前账号"}
+              </Button>
             </div>
           )}
 
@@ -287,7 +341,7 @@ export function Home() {
             <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-paper">
               <FolderOpen size={15} className="text-amber" /> 数据保存在哪？
             </div>
-            所有照片、视频和工程都只存在这台电脑的浏览器（IndexedDB）里，不会上传到任何服务器。换电脑或清理浏览器数据前，请先导出成片。
+            照片、视频、音乐和工程只存在这台电脑的浏览器（IndexedDB）里，不会上传。登录账号、工程名称、成片数量与编辑时长会上报到公司服务器，用于工时统计。换电脑或清理浏览器数据前，请先导出成片。
           </div>
 
           <div className="rounded-xl border border-line bg-ink-2 px-4 py-3.5 text-xs text-fog">

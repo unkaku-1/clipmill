@@ -4,7 +4,7 @@ import type { AssetMeta, ID, Project, ProjectSummary, StylePreset } from "@/type
 /** Variants stored for every asset. */
 export type BlobVariant = "orig" | "proxy" | "thumb" | "blur";
 
-interface ClipMillDB extends DBSchema {
+export interface ClipMillDB extends DBSchema {
   projects: { key: ID; value: Project };
   summaries: { key: ID; value: ProjectSummary; indexes: { updatedAt: number } };
   assets: { key: ID; value: AssetMeta };
@@ -14,10 +14,44 @@ interface ClipMillDB extends DBSchema {
 }
 
 let dbPromise: Promise<IDBPDatabase<ClipMillDB>> | null = null;
+let activeDbName: string | null = null;
+
+/**
+ * Enterprise builds keep one IndexedDB database per signed-in account, so two
+ * people sharing a computer never see each other's projects. The name is
+ * derived from the server-provided storage key (lower-cased username).
+ */
+export function configureUserDb(storageKey: string) {
+  const safe = storageKey.toLowerCase().replace(/[^\w.@-]/g, "_").slice(0, 80) || "user";
+  const next = `clipmill:u:${safe}`;
+  if (next === activeDbName) return;
+  if (dbPromise) void dbPromise.then((d) => d.close()).catch(() => undefined);
+  dbPromise = null;
+  activeDbName = next;
+}
+
+export function currentDbName(): string | null {
+  return activeDbName;
+}
+
+export async function resetDb() {
+  if (dbPromise) {
+    const d = await dbPromise.catch(() => null);
+    try {
+      d?.close();
+    } catch {
+      // Already closed by a previous reset.
+    }
+  }
+  dbPromise = null;
+  activeDbName = null;
+}
 
 export function db() {
+  if (!activeDbName) throw new Error("数据库尚未绑定当前账号");
   if (!dbPromise) {
-    dbPromise = openDB<ClipMillDB>("clipmill", 1, {
+    const name = activeDbName;
+    dbPromise = openDB<ClipMillDB>(name, 1, {
       upgrade(d) {
         d.createObjectStore("projects", { keyPath: "id" });
         const s = d.createObjectStore("summaries", { keyPath: "id" });

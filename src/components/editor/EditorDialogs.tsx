@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { CircleStop, Download, FolderOpen, HardDriveDownload, Languages, Shuffle, WandSparkles } from "lucide-react";
+import { CircleStop, Clock3, Download, FolderOpen, HardDriveDownload, Languages, Shuffle, WandSparkles } from "lucide-react";
 import type { VideoCodec } from "mediabunny";
 import { useEditor, useLayout } from "@/store/editor";
 import { transport } from "@/engine/transport";
@@ -25,6 +25,8 @@ import { RANDOM_POOLS } from "@/engine/catalog";
 import { Button, Field, NumberInput, Segmented, Select, Toggle } from "@/components/ui/controls";
 import { toast } from "@/components/ui/feedback";
 import { formatBytes, formatDuration, formatTimecode } from "@/lib/util";
+import { pauseTelemetry, reportManualEstimate, reportProduction, resumeTelemetry } from "@/lib/telemetry";
+import type { ProductionResult } from "@/shared/api";
 
 /* ------------------------------------------------------------------ */
 /* Export                                                              */
@@ -43,6 +45,9 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<{ url?: string; name: string; bytes: number; seconds: number } | null>(null);
+  const [production, setProduction] = useState<ProductionResult | null>(null);
+  const [estimateSaved, setEstimateSaved] = useState(false);
+  const [estimateBusy, setEstimateBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const previewRef = useRef<HTMLCanvasElement>(null);
   const ok = webCodecsAvailable();
@@ -98,8 +103,11 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
       }
     }
     transport.pause();
+    pauseTelemetry();
     setRunning(true);
     setExporting(true);
+    setProduction(null);
+    setEstimateSaved(false);
     setResult((prev) => {
       if (prev?.url) URL.revokeObjectURL(prev.url);
       return null;
@@ -135,13 +143,44 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
         setResult({ name, bytes: res.bytes, seconds: res.seconds });
       }
       toast("导出完成", "success");
+
+      const clips = project.groups.flatMap((group) => group.clips);
+      void reportProduction({
+        projectId: project.id,
+        projectName: project.name,
+        outputSeconds: layout.duration,
+        clipCount: layout.clips.length,
+        imageCount: clips.filter((clip) => assets[clip.assetId]?.kind === "image").length,
+        videoClipCount: clips.filter((clip) => assets[clip.assetId]?.kind === "video").length,
+        subtitleCueCount: project.subtitles.top.length + project.subtitles.bottom.length,
+        resolution,
+        codec,
+        exportMs: Math.round(res.seconds * 1000),
+        bytes: res.bytes,
+      })
+        .then((value) => setProduction(value))
+        .catch(() => toast("工时统计上报失败，本次成片未计入看板", "error", 6000));
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") toast("已取消导出", "info");
       else toast(`导出失败：${e instanceof Error ? e.message : e}`, "error", 8000);
     } finally {
       setRunning(false);
       setExporting(false);
+      resumeTelemetry();
       abortRef.current = null;
+    }
+  };
+
+  const saveEstimate = async (minutes: number | null) => {
+    setEstimateBusy(true);
+    try {
+      await reportManualEstimate(project.id, minutes);
+      setEstimateSaved(true);
+      if (minutes !== null) toast("已记录手工耗时，用于校准基准", "success");
+    } catch {
+      toast("手工耗时保存失败", "error");
+    } finally {
+      setEstimateBusy(false);
     }
   };
 
@@ -240,6 +279,45 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
           )}
         </div>
       )}
+
+      {production && (
+        <div
+          className={clsx(
+            "flex items-start gap-2 rounded-md border px-3 py-2 text-xs leading-relaxed",
+            production.quality === "ok" ? "border-moss/40 bg-moss/10 text-[#A9CBBB]" : "border-amber/40 bg-amber/10 text-amber",
+          )}
+        >
+          <Clock3 size={14} className="mt-0.5 shrink-0" />
+          <div>
+            {production.quality === "ok" ? (
+              <>
+                已计入工时统计：实际 <span className="font-mono">{Math.round(production.actualMinutes)}</span> 分钟 · 手工基准{" "}
+                <span className="font-mono">{Math.round(production.baselineMinutes)}</span> 分钟 · 净节省{" "}
+                <span className="font-mono font-semibold">{Math.round(production.savedMinutes)}</span> 分钟
+              </>
+            ) : (
+              <>本次有效编辑不足 1 分钟，记录已保存，但未计入节省统计。</>
+            )}
+          </div>
+        </div>
+      )}
+
+      {production && production.quality === "ok" && !estimateSaved && (
+        <div className="rounded-md border border-line bg-ink-1 px-3 py-2.5">
+          <div className="mb-2 text-xs text-mist">如果这条视频手工剪，大约要多久？（可选，用于校准基准）</div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[30, 60, 90, 120].map((minutes) => (
+              <Button key={minutes} size="sm" variant="outline" disabled={estimateBusy} onClick={() => void saveEstimate(minutes)}>
+                {minutes} 分钟
+              </Button>
+            ))}
+            <Button size="sm" variant="ghost" disabled={estimateBusy} onClick={() => void saveEstimate(null)}>
+              跳过
+            </Button>
+          </div>
+        </div>
+      )}
+      {estimateSaved && <div className="text-[11px] text-moss">手工耗时已记录，感谢校准。</div>}
 
       <div className="flex justify-end gap-2">
         {running ? (
