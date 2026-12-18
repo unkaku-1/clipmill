@@ -22,15 +22,13 @@ import { deletePreset, deleteProject, listPresets, listSummaries, savePreset, st
 import { createNewProject, createSampleProject, duplicateProject, openProject, renameProject } from "@/lib/projects";
 import { useThumb } from "@/engine/blobs";
 import { Button, IconButton, Select, TextInput } from "@/components/ui/controls";
-import { GithubIcon, Modal, Wordmark, toast } from "@/components/ui/feedback";
+import { Modal, Wordmark, toast } from "@/components/ui/feedback";
 import { capabilityWarning, detectCapabilities } from "@/lib/capabilities";
 import { formatBytes, formatDuration } from "@/lib/util";
 import { AuthMenu } from "@/components/auth/AuthMenu";
 import { useAuth } from "@/store/auth";
 import { navigate } from "@/lib/router";
 import { importLegacyData, legacyProjectCount } from "@/lib/legacy";
-
-const REPO_URL = "https://github.com/unkaku-1/clipmill";
 
 function Cover({ assetId }: { assetId: string | null }) {
   const url = useThumb(assetId);
@@ -147,9 +145,6 @@ export function Home() {
               <Shield size={14} /> 管理后台
             </button>
           )}
-          <a href={REPO_URL} target="_blank" rel="noreferrer" className="hidden items-center gap-1.5 rounded-md px-2 py-1 hover:bg-ink-4 hover:text-paper lg:flex">
-            <GithubIcon size={14} /> 开源仓库
-          </a>
           <div className="ml-1 border-l border-line pl-2">
             <AuthMenu />
           </div>
