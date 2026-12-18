@@ -48,6 +48,7 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
   const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
+  const rulerHeadRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const ppsRef = useRef(zoom);
@@ -136,7 +137,9 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
   /* Playhead: imperative updates (no React re-render while playing) */
   useEffect(() => {
     const place = (t: number) => {
-      if (playheadRef.current) playheadRef.current.style.transform = `translateX(${t * ppsRef.current}px)`;
+      const x = t * ppsRef.current;
+      if (playheadRef.current) playheadRef.current.style.transform = `translateX(${x}px)`;
+      if (rulerHeadRef.current) rulerHeadRef.current.style.transform = `translateX(${x}px)`;
     };
     place(transport.time);
     const un = transport.onTime(place);
@@ -151,11 +154,12 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
       if (!transport.playing) return;
       const sc = scrollRef.current;
       if (!sc) return;
-      const x = t * ppsRef.current;
-      const viewL = sc.scrollLeft;
-      const viewR = viewL + sc.clientWidth - HEADER_W;
-      if (x > viewR - 60) sc.scrollLeft = x - sc.clientWidth * 0.35;
-      else if (x < viewL) sc.scrollLeft = Math.max(0, x - 60);
+      // Content coordinates: time 0 sits after the frozen row-label column.
+      const x = HEADER_W + t * ppsRef.current;
+      const viewL = sc.scrollLeft + HEADER_W;
+      const viewR = sc.scrollLeft + sc.clientWidth;
+      if (x > viewR - 60) sc.scrollLeft = x - HEADER_W - (sc.clientWidth - HEADER_W) * 0.35;
+      else if (x < viewL) sc.scrollLeft = Math.max(0, x - HEADER_W - 60);
     });
     return () => {
       un();
@@ -190,7 +194,8 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
     const el = innerRef.current;
     if (!el) return 0;
     const r = el.getBoundingClientRect();
-    return Math.max(0, (clientX - r.left) / ppsRef.current);
+    // The first HEADER_W pixels are the frozen row-label column; time 0 starts after it.
+    return Math.max(0, (clientX - r.left - HEADER_W) / ppsRef.current);
   };
 
   /**
@@ -462,12 +467,34 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
             if (Math.abs(s0 - view.s) > 1 || Math.abs(e0 - view.e) > 1) setView({ s: s0, e: e0 });
           }}
         >
-          <div ref={innerRef} className="relative" style={{ width: contentW, minHeight: "100%" }}>
-            {/* Ruler */}
-            <Ruler zoom={pps} duration={span} onSeek={(t) => {
-              transport.pause();
-              transport.seek(snapTime(t));
-            }} />
+          <div
+            ref={innerRef}
+            className="relative"
+            style={{ width: contentW, minHeight: "100%", height: RULER_H + rows.length * ROW_H }}
+          >
+            {/* Frozen ruler: stays pinned to the top while the tracks scroll vertically. */}
+            <div className="sticky top-0 z-50" style={{ width: contentW, height: RULER_H }}>
+              <Ruler zoom={pps} duration={span} onSeek={(t) => {
+                transport.pause();
+                transport.seek(snapTime(t));
+              }} />
+              {/* Playhead head inside the frozen ruler (the full-height line lives below). */}
+              <div
+                ref={rulerHeadRef}
+                className="pointer-events-none absolute top-0 bottom-0 z-10"
+                style={{ left: HEADER_W, transform: `translateX(${transport.time * pps}px)` }}
+              >
+                <div className="safelight-glow absolute top-0 bottom-0 left-0 w-[2px] bg-safelight" />
+                <div className="safelight-glow absolute top-0 -left-[7px] h-3.5 w-3.5 rounded-b-sm bg-safelight [clip-path:polygon(0_0,100%_0,100%_55%,50%_100%,0_55%)]" />
+              </div>
+              <div
+                className="absolute top-0 right-0 left-[132px] z-30 cursor-col-resize"
+                style={{ height: RULER_H }}
+                onPointerDown={(e) => {
+                  onPlayheadDown(e);
+                }}
+              />
+            </div>
 
             {/* Rows */}
             {rows.map((row, i) => {
@@ -488,7 +515,7 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
                     }
                   }}
                 >
-                  <div className="sticky left-0 z-20 flex w-[132px] shrink-0 items-center gap-1.5 border-r border-line bg-ink-3 px-2">
+                  <div className="sticky left-0 z-40 flex w-[132px] shrink-0 items-center gap-1.5 border-r border-line bg-ink-3 px-2">
                     <RowIcon kind={row.kind} />
                     <span className="min-w-0 flex-1 truncate text-[11.5px] text-mist">{row.label}</span>
                     {row.kind === "group" && (
@@ -577,21 +604,11 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
             {/* Playhead */}
             <div
               ref={playheadRef}
-              className="pointer-events-none absolute top-0 bottom-0 z-40 will-change-transform"
+              className="pointer-events-none absolute top-0 bottom-0 z-30 will-change-transform"
               style={{ left: HEADER_W, transform: `translateX(${transport.time * pps}px)` }}
             >
-              <div className="safelight-glow absolute -top-0.5 -left-[7px] h-3.5 w-3.5 rounded-b-sm bg-safelight [clip-path:polygon(0_0,100%_0,100%_55%,50%_100%,0_55%)]" />
               <div className="safelight-glow absolute top-0 bottom-0 left-0 w-[2px] bg-safelight" />
             </div>
-
-            {/* Ruler click layer above rows (captures playhead dragging) */}
-            <div
-              className="absolute top-0 right-0 left-[132px] z-30 cursor-col-resize"
-              style={{ height: RULER_H }}
-              onPointerDown={(e) => {
-                onPlayheadDown(e);
-              }}
-            />
 
           </div>
         </div>
@@ -638,8 +655,8 @@ const Ruler = memo(function Ruler({ zoom, duration, onSeek }: { zoom: number; du
   const ticks: number[] = [];
   for (let i = 0; i < count; i++) ticks.push(Math.round(i * minor * 1000) / 1000);
   return (
-    <div className="absolute top-0 left-0 z-10 flex border-b border-line bg-ink-1" style={{ height: RULER_H, width: `calc(100% - 132px)` }}>
-      <div className="sticky left-0 z-20 flex w-[132px] shrink-0 items-center border-r border-line bg-ink-3 px-2 font-mono text-[10px] text-fog">
+    <div className="absolute inset-0 flex border-b border-line bg-ink-1">
+      <div className="sticky left-0 z-40 flex w-[132px] shrink-0 items-center border-r border-line bg-ink-3 px-2 font-mono text-[10px] text-fog">
         {formatTimecode(0, false)} — {formatTimecode(duration, false)}
       </div>
       <div
