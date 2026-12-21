@@ -233,6 +233,11 @@ export interface Clip {
   duration: number;
   /** Video only: source offset in seconds. */
   trimIn: number;
+  /**
+   * Video only: source playback speed (1 = real time). `duration` stays the
+   * timeline length, so a 2x clip consumes 2x seconds of the source footage.
+   */
+  speed?: number;
   /** Transition into this clip from the previous shot. */
   transition: Transition;
   motion: MotionType;

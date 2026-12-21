@@ -11,6 +11,15 @@ export const THUMB_MAX = 240;
 export const BLUR_MAX = 120;
 
 export const MIN_CLIP = 0.4;
+/** Allowed range for per-clip playback speed (video only). */
+export const MIN_SPEED = 0.25;
+export const MAX_SPEED = 4;
+
+/** Normalised playback speed of a clip; older projects have no `speed` field. */
+export function clipSpeed(clip: { speed?: number }): number {
+  const value = Number(clip.speed ?? 1);
+  return Number.isFinite(value) ? clamp(value, MIN_SPEED, MAX_SPEED) : 1;
+}
 
 export function uid(prefix = ""): string {
   // crypto.randomUUID() is only exposed in secure contexts; LAN HTTP still works.

@@ -4,7 +4,7 @@ import type { Layout, Segment } from "@/engine/timeline";
 import { getBlob } from "@/db";
 import { getBlobUrl, releaseBlobUrl } from "@/engine/blobs";
 import { musicFadeEnd, musicGain, musicWindow } from "@/engine/music";
-import { clamp01 } from "@/lib/util";
+import { clamp01, clipSpeed } from "@/lib/util";
 
 interface ImageEntry {
   bmp: ImageBitmap | null;
@@ -214,14 +214,19 @@ export class PreviewSources implements FrameSources {
     slot.lastUse = ++this.clock;
     const trimIn = finiteOr(s.clip?.trimIn ?? 0);
     const local = t - s.start;
+    const speed = s.clip ? clipSpeed(s.clip) : 1;
     // A corrupt/unknown duration must yield a finite target, never NaN/Infinity.
     const assetDur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
-    const target = Math.min(Math.max(0, trimIn + Math.max(0, finiteOr(local))), Math.max(0, assetDur - 0.05));
+    const target = Math.min(Math.max(0, trimIn + Math.max(0, finiteOr(local)) * speed), Math.max(0, assetDur - 0.05));
     const volume = s.clip ? (s.clip.muted ? 0 : finiteOr(s.clip.volume, 1)) : 1;
 
     if (playing && local >= 0) {
       el.muted = volume <= 0 || !a.hasAudio;
       el.volume = safeVolume(volume);
+      // Match the exporter: video source audio is resampled with the picture,
+      // so slow motion sounds deeper and fast motion sounds higher.
+      el.preservesPitch = false;
+      el.playbackRate = speed;
       if (el.paused) {
         if (Math.abs(el.currentTime - target) > 0.05) el.currentTime = target;
         void el.play().catch(() => undefined);
@@ -230,6 +235,7 @@ export class PreviewSources implements FrameSources {
       }
     } else {
       if (!el.paused) el.pause();
+      el.playbackRate = 1;
       el.muted = true;
       if (Math.abs(el.currentTime - target) > 1 / 120 && !el.seeking) el.currentTime = target;
     }

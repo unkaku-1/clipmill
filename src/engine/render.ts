@@ -6,7 +6,7 @@ import { drawText, getTextBitmap, drawTextBlock, type Ctx2D } from "@/engine/tex
 import { drawIntro, drawOutro, drawTitle } from "@/engine/scenes";
 import { drawBlurBackdrop, drawFitted, type HitBox, type RenderContext } from "@/engine/draw";
 import { CONCRETE_MOTIONS } from "@/engine/catalog";
-import { DESIGN_H as H, DESIGN_W as W, clamp01, ease, hashString, lerp } from "@/lib/util";
+import { DESIGN_H as H, DESIGN_W as W, clamp01, clipSpeed, ease, hashString, lerp } from "@/lib/util";
 
 /**
  * Render one frame at time `t`. The context must already be scaled so that
@@ -91,8 +91,9 @@ function drawClip(ctx: Ctx2D, rc: RenderContext, seg: Segment, local: number, du
   if (!asset) return;
   const blur = rc.sources.blur(asset.id);
   const isVideo = asset.kind === "video";
+  const speed = clipSpeed(clip);
   let src = isVideo
-    ? rc.sources.video(seg.key, asset.id, clip.trimIn + local, clip.muted ? 0 : clip.volume)
+    ? rc.sources.video(seg.key, asset.id, clip.trimIn + local * speed, clip.muted ? 0 : clip.volume)
     : rc.sources.image(asset.id);
   // While a video frame is not ready yet, show its poster frame.
   if (!src && isVideo) src = rc.sources.image(asset.id);
