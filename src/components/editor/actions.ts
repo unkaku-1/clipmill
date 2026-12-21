@@ -4,7 +4,7 @@ import { flushSave, useEditor, findClip } from "@/store/editor";
 import { transport } from "@/engine/transport";
 import { createClip, createGroup, createTextItem } from "@/lib/defaults";
 import { GROUP_COLORS } from "@/engine/catalog";
-import { uid, clamp } from "@/lib/util";
+import { uid, clamp, clipSpeed } from "@/lib/util";
 import { toast } from "@/components/ui/feedback";
 import { computeLayout } from "@/engine/timeline";
 
@@ -129,9 +129,10 @@ export function splitClipAt(clipId: ID, t: number) {
     if (!g) return;
     const c = g.clips[index];
     const right = structuredClone(current(c));
+    const speed = clipSpeed(c);
     right.id = uid("c");
     right.duration = c.duration - local;
-    right.trimIn = c.trimIn + local;
+    right.trimIn = c.trimIn + local * speed;
     right.transition = { type: "cut", duration: 0 };
     c.duration = local;
     g.clips.splice(index + 1, 0, right);

@@ -26,7 +26,7 @@ import { clearTextCache } from "@/engine/text";
 import { loadOriginal } from "@/engine/sources";
 import { getBlob } from "@/db";
 import { loadFontsForTexts } from "@/lib/fonts";
-import { DESIGN_W, FPS, sleep } from "@/lib/util";
+import { DESIGN_W, FPS, clamp, clipSpeed, sleep } from "@/lib/util";
 
 export type ResolutionId = "1080p" | "4k";
 export type QualityId = "standard" | "high" | "max";
@@ -78,6 +78,8 @@ export interface ExportOptions {
   quality: QualityId;
   codec: VideoCodec;
   includeAudio: boolean;
+  /** Playback multiplier for the whole timeline; 2 = twice as fast / half the length. */
+  speed?: number;
   /** When set, stream straight to this file on disk; otherwise keep the file in memory. */
   fileHandle: FileSystemFileHandle | null;
   range?: { start: number; end: number };
@@ -95,6 +97,8 @@ export interface ExportProgress {
 export interface ExportResult {
   blob: Blob | null;
   bytes: number;
+  /** Length of the exported file in seconds (after the speed multiplier). */
+  duration: number;
   seconds: number;
 }
 
@@ -152,7 +156,8 @@ class ExportSources implements FrameSources {
     private assets: Record<ID, AssetMeta>,
     private outW: number,
     private outH: number,
-    private frames: number[],
+    /** Timeline times (not output times) that will be rendered, in order. */
+    private times: number[],
   ) {
     this.planVideoTimestamps();
   }
@@ -178,7 +183,7 @@ class ExportSources implements FrameSources {
    * where the renderer will draw it (same activeSegments() logic as renderFrame).
    */
   private planVideoTimestamps() {
-    for (const t of this.frames) {
+    for (const t of this.times) {
       const { a, b } = activeSegments(this.layout, t);
       for (const s of [a, b]) {
         if (!s || !this.isVideoSeg(s)) continue;
@@ -199,7 +204,8 @@ class ExportSources implements FrameSources {
   private sourceTime(s: Segment, t: number) {
     const asset = this.assets[s.assetId!];
     const trimIn = s.clip?.trimIn ?? 0;
-    return Math.max(0, Math.min(trimIn + (t - s.start), Math.max(0, asset.duration - 0.02)));
+    const speed = s.clip ? clipSpeed(s.clip) : 1;
+    return Math.max(0, Math.min(trimIn + (t - s.start) * speed, Math.max(0, asset.duration - 0.02)));
   }
 
   private async loadImage(id: ID) {
@@ -377,6 +383,7 @@ async function mixAudio(project: Project, layout: Layout, assets: Record<ID, Ass
       const sink = new AudioBufferSink(track);
       const trimIn = seg.clip?.trimIn ?? 0;
       const dur = seg.end - seg.start;
+      const speed = seg.clip ? clipSpeed(seg.clip) : 1;
       const vol = seg.clip ? seg.clip.volume : 1;
       const g = ctx.createGain();
       const s = seg.start - t0;
@@ -387,13 +394,15 @@ async function mixAudio(project: Project, layout: Layout, assets: Record<ID, Ass
       g.gain.setValueAtTime(vol, Math.max(0, e - 0.06));
       g.gain.linearRampToValueAtTime(0, Math.max(0, e));
       g.connect(ctx.destination);
-      for await (const { buffer, timestamp } of sink.buffers(trimIn, trimIn + dur)) {
-        const when = s + (timestamp - trimIn);
+      for await (const { buffer, timestamp } of sink.buffers(trimIn, trimIn + dur * speed)) {
+        const when = s + (timestamp - trimIn) / speed;
         const node = ctx.createBufferSource();
         node.buffer = buffer;
+        // Speeding the picture up/down resamples the source audio with it.
+        node.playbackRate.value = speed;
         node.connect(g);
         if (when >= 0) node.start(when);
-        else if (-when < buffer.duration) node.start(0, -when);
+        else if (-when * speed < buffer.duration) node.start(0, -when * speed);
       }
     } finally {
       input.dispose();
@@ -408,6 +417,21 @@ function sliceAudio(buf: AudioBuffer, from: number, to: number): AudioBuffer {
   const out = new AudioBuffer({ length: Math.max(1, b - a), numberOfChannels: buf.numberOfChannels, sampleRate: buf.sampleRate });
   for (let ch = 0; ch < buf.numberOfChannels; ch++) out.copyToChannel(buf.getChannelData(ch).subarray(a, b), ch);
   return out;
+}
+
+/**
+ * Resample the whole mixdown for the export speed multiplier: the output gets
+ * shorter (or longer) and the pitch follows, like a phone's "speed" edit.
+ */
+async function resampleAudio(buf: AudioBuffer, speed: number): Promise<AudioBuffer> {
+  const length = Math.max(1, Math.ceil((buf.duration / speed) * buf.sampleRate));
+  const ctx = new OfflineAudioContext(Math.max(1, buf.numberOfChannels), length, buf.sampleRate);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.playbackRate.value = speed;
+  src.connect(ctx.destination);
+  src.start(0);
+  return ctx.startRendering();
 }
 
 /* ------------------------------------------------------------------ */
@@ -444,11 +468,13 @@ export async function exportVideo(
   const layout = computeLayout(project, assets);
   const t0 = Math.max(0, opts.range?.start ?? 0);
   const t1 = Math.min(layout.duration, opts.range?.end ?? layout.duration);
-  const firstFrame = Math.round(t0 * FPS);
-  const lastFrame = Math.max(firstFrame + 1, Math.ceil(t1 * FPS - 1e-6));
-  const frames: number[] = [];
-  for (let i = firstFrame; i < lastFrame; i++) frames.push(i / FPS);
-  const total = frames.length;
+  const requestedSpeed = Number(opts.speed ?? 1);
+  const speed = Number.isFinite(requestedSpeed) && requestedSpeed > 0 ? clamp(requestedSpeed, 0.25, 4) : 1;
+  // Output time i/FPS maps back to timeline time t0 + i/FPS * speed.
+  const outDuration = Math.max(1 / FPS, (t1 - t0) / speed);
+  const total = Math.max(1, Math.ceil(outDuration * FPS));
+  const times: number[] = [];
+  for (let i = 0; i < total; i++) times.push(t0 + (i / FPS) * speed);
   let bytes = 0;
   const report = (phase: ExportProgress["phase"], frame: number, fps = 0, eta = 0) =>
     onProgress({ phase, frame, total, fps, eta, bytes });
@@ -463,6 +489,7 @@ export async function exportVideo(
   if (opts.includeAudio) {
     report("audio", 0);
     mixed = await mixAudio(project, layout, assets, t0, t1);
+    if (mixed && speed !== 1) mixed = await resampleAudio(mixed, speed);
     if (mixed) {
       const q = new Quality({ bitrate: 192000 });
       for (const c of ["aac", "opus"] as AudioCodec[]) {
@@ -520,7 +547,7 @@ export async function exportVideo(
     output.addAudioTrack(audioSource);
   }
 
-  const sources = new ExportSources(project, layout, assets, w, h, frames);
+  const sources = new ExportSources(project, layout, assets, w, h, times);
   const scale = w / DESIGN_W;
   const rc: RenderContext = {
     project,
@@ -548,15 +575,15 @@ export async function exportVideo(
   try {
     await output.start();
     let audioCursor = 0;
-    const audioDur = t1 - t0;
+    const audioDur = outDuration;
     const renderStart = performance.now();
     for (let i = 0; i < total; i++) {
       if (signal.aborted) throw new DOMException("已取消", "AbortError");
-      const t = frames[i];
+      const t = times[i];
       await sources.prepare(t);
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       renderFrame(ctx, rc, t);
-      await videoSource.add(t - t0, 1 / FPS);
+      await videoSource.add(i / FPS, 1 / FPS);
 
       if (audioSource && mixed) {
         const want = Math.min(audioDur, (i + 1) / FPS + 1);
@@ -588,7 +615,7 @@ export async function exportVideo(
     audioSource?.close();
     await output.finalize();
     finished = true;
-    const result: ExportResult = { blob: null, bytes, seconds: (performance.now() - startedAt) / 1000 };
+    const result: ExportResult = { blob: null, bytes, duration: outDuration, seconds: (performance.now() - startedAt) / 1000 };
     if (bufferTarget?.buffer) {
       result.blob = new Blob([bufferTarget.buffer], { type: "video/mp4" });
       result.bytes = bufferTarget.buffer.byteLength;

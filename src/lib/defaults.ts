@@ -112,6 +112,7 @@ export function createClip(asset: AssetMeta, style: ProjectStyle): Clip {
     assetId: asset.id,
     duration: isVideo ? Math.max(0.5, Math.min(asset.duration, 60)) : seq.imageDuration,
     trimIn: 0,
+    speed: 1,
     transition: { ...seq.transition },
     motion: isVideo ? "none" : seq.motion,
     fit: seq.fit,

@@ -41,6 +41,7 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
   const [codec, setCodec] = useState<VideoCodec>("avc");
   const [support, setSupport] = useState<CodecSupport[] | null>(null);
   const [includeAudio, setIncludeAudio] = useState(true);
+  const [speed, setSpeed] = useState(1);
   const [streamDisk, setStreamDisk] = useState(canStreamToDisk());
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [running, setRunning] = useState(false);
@@ -78,8 +79,11 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
     };
   }, [resolution]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const frames = Math.round(layout.duration * 60);
-  const size = estimateSize(layout.duration, resolution, "high");
+  // The speed multiplier shortens (or lengthens) the final file; every export
+  // figure below is the adjusted one.
+  const outDuration = layout.duration / speed;
+  const frames = Math.round(outDuration * 60);
+  const size = estimateSize(outDuration, resolution, "high");
 
   const start = async () => {
     if (!ok) {
@@ -97,7 +101,7 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
     let fileHandle: FileSystemFileHandle | null = null;
     if (streamDisk) {
       try {
-        fileHandle = await pickSaveFile(`${project.name}-${resolution}-60fps.mp4`);
+        fileHandle = await pickSaveFile(`${project.name}-${resolution}-60fps${speed !== 1 ? `-${speed}x` : ""}.mp4`);
       } catch {
         return; // user cancelled
       }
@@ -120,7 +124,7 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
       const res = await exportVideo(
         project,
         assets,
-        { resolution, quality: "high", codec, includeAudio: includeAudio && hasAudio, fileHandle },
+        { resolution, quality: "high", codec, includeAudio: includeAudio && hasAudio, speed, fileHandle },
         (p) => setProgress(p),
         (canvas) => {
           const el = previewRef.current;
@@ -131,7 +135,7 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
         },
         abortRef.current.signal,
       );
-      const name = `${project.name}-${resolution}-60fps.mp4`;
+      const name = `${project.name}-${resolution}-60fps${speed !== 1 ? `-${speed}x` : ""}.mp4`;
       if (res.blob) {
         const url = URL.createObjectURL(res.blob);
         setResult({ url, name, bytes: res.bytes, seconds: res.seconds });
@@ -148,7 +152,7 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
       void reportProduction({
         projectId: project.id,
         projectName: project.name,
-        outputSeconds: layout.duration,
+        outputSeconds: res.duration,
         clipCount: layout.clips.length,
         imageCount: clips.filter((clip) => assets[clip.assetId]?.kind === "image").length,
         videoClipCount: clips.filter((clip) => assets[clip.assetId]?.kind === "video").length,
@@ -215,7 +219,19 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
           ]}
         />
         <span className="text-xs text-fog">帧率</span>
-        <div className="text-xs text-mist">60 fps 固定（{frames.toLocaleString()} 帧 · {formatDuration(layout.duration)}）</div>
+        <div className="text-xs text-mist">60 fps 固定（{frames.toLocaleString()} 帧 · {formatDuration(outDuration)}）</div>
+        <span className="text-xs text-fog">整体倍速</span>
+        <Segmented
+          value={String(speed)}
+          onChange={(v) => setSpeed(Number(v))}
+          size="sm"
+          options={[0.5, 0.75, 1, 1.5, 2].map((s) => ({ id: String(s), label: `${s}×` }))}
+        />
+        <span className="text-xs text-fog">成片时长</span>
+        <div className="font-mono text-xs text-mist">
+          {formatTimecode(outDuration)}
+          {speed !== 1 && <span className="ml-2 font-sans text-fog">原 {formatTimecode(layout.duration)}</span>}
+        </div>
         <span className="text-xs text-fog">编码器</span>
         <Select
           value={codec}
@@ -231,7 +247,11 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
         </div>
         <span className="text-xs text-fog">声音</span>
         <div className="flex items-center gap-3">
-          <Toggle checked={includeAudio && hasAudio} onChange={setIncludeAudio} label={hasAudio ? "包含音乐与视频原声" : "工程没有音频"} />
+          <Toggle
+            checked={includeAudio && hasAudio}
+            onChange={setIncludeAudio}
+            label={hasAudio ? `包含音乐与视频原声${speed !== 1 ? "（随倍速变调）" : ""}` : "工程没有音频"}
+          />
         </div>
         <span className="text-xs text-fog">保存方式</span>
         <div className="flex items-center gap-2 text-xs">
@@ -259,7 +279,7 @@ export function ExportDialog({ onDone }: { onDone: () => void }) {
           <div className={clsx("h-full transition-[width] duration-200", running ? "develop-bar" : "bg-safelight")} style={{ width: `${pct * 100}%` }} />
         </div>
         <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-[11px] text-fog">
-          <span>帧 {progress?.frame ?? 0} / {frames}</span>
+          <span>帧 {progress?.frame ?? 0} / {progress?.total ?? frames}</span>
           <span>{progress?.fps ? `${progress.fps.toFixed(1)} fps` : "—"}</span>
           <span className="text-right">{progress?.eta ? `剩余 ${formatDuration(progress.eta)}` : "—"}</span>
         </div>

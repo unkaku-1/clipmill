@@ -9,7 +9,7 @@ import { useThumb } from "@/engine/blobs";
 import { addAssetsToGroup, moveClip, moveGroup } from "@/components/editor/actions";
 import { ASSET_DRAG_TYPE } from "@/components/editor/dnd";
 import { musicFadeEnd, musicWindow } from "@/engine/music";
-import { clamp, formatTimecode, snapFrame } from "@/lib/util";
+import { clamp, clipSpeed, formatTimecode, snapFrame } from "@/lib/util";
 import { IconButton } from "@/components/ui/controls";
 
 const RULER_H = 26;
@@ -297,20 +297,21 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
       case "trim-start": {
         const lay2 = lay.byKey.get(d.clipId);
         if (!lay2) return;
-        const shift = t - d.segStart;
         const newStart = Math.min(t, d.segEnd - 0.3);
-        const actualShift = Math.max(newStart - d.segStart, -d.initialTrim);
         st.update((dd) => {
           for (const g of dd.groups) {
             const c = g.clips.find((x) => x.id === d.clipId);
             if (!c) continue;
+            const speed = clipSpeed(c);
+            // Trimming consumes source footage, so the left edge can only move
+            // back by initialTrim / speed seconds of timeline time.
+            const actualShift = Math.max(newStart - d.segStart, -d.initialTrim / speed);
             const isVideo = st.assets[c.assetId]?.kind === "video";
             c.duration = Math.max(0.3, snapFrame(d.initial - actualShift));
-            if (isVideo) c.trimIn = Math.max(0, d.initialTrim + actualShift);
+            if (isVideo) c.trimIn = Math.max(0, d.initialTrim + actualShift * speed);
             break;
           }
         }, { history: false });
-        void shift;
         break;
       }
       case "trim-end": {
@@ -318,7 +319,7 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
           for (const g of dd.groups) {
             const c = g.clips.find((x) => x.id === d.clipId);
             if (!c) continue;
-            const max = d.asset.kind === "video" ? Math.max(0.3, d.asset.duration - c.trimIn) : Infinity;
+            const max = d.asset.kind === "video" ? Math.max(0.3, (d.asset.duration - c.trimIn) / clipSpeed(c)) : Infinity;
             const want = snapTime(Math.max(d.segStart + 0.3, t));
             c.duration = snapFrame(clamp(want - d.segStart, 0.3, max));
             break;
@@ -905,6 +906,7 @@ function ClipContent({ seg, asset, color, w }: { seg: Segment; asset: AssetMeta 
   const thumb = useThumb(asset?.kind === "image" || asset?.kind === "video" ? asset.id : null);
   if (!asset) return null;
   const showThumb = w > 46;
+  const speed = seg.clip ? clipSpeed(seg.clip) : 1;
   return (
     <div className="flex h-full items-center gap-1.5">
       {showThumb && thumb && (
@@ -913,7 +915,10 @@ function ClipContent({ seg, asset, color, w }: { seg: Segment; asset: AssetMeta 
       {w > 90 && (
         <div className="min-w-0 flex-1">
           <div className="truncate text-[10.5px] font-medium text-paper/90">{asset.name}</div>
-          <div className="font-mono text-[9.5px] text-fog">{(seg.end - seg.start).toFixed(1)}s</div>
+          <div className="font-mono text-[9.5px] text-fog">
+            {(seg.end - seg.start).toFixed(1)}s
+            {speed !== 1 && <span className="ml-1 text-safelight">{speed}×</span>}
+          </div>
         </div>
       )}
       <div className="absolute top-0 right-0 h-full w-[3px] opacity-60" style={{ background: color }} />

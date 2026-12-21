@@ -10,7 +10,7 @@ import { moveClipBy, removeClips, splitClipAt, updateGroup } from "@/components/
 import { Button, Field, NumberInput, Section, Segmented, Select, TextArea, TextInput, Toggle } from "@/components/ui/controls";
 import { toast } from "@/components/ui/feedback";
 import { TextStyleEditor } from "@/components/editor/TextStyleEditor";
-import { DESIGN_H, DESIGN_W, formatTimecode, uid } from "@/lib/util";
+import { DESIGN_H, DESIGN_W, MAX_SPEED, MIN_SPEED, clipSpeed, formatTimecode, uid } from "@/lib/util";
 import { createGroup } from "@/lib/defaults";
 
 export function Inspector() {
@@ -101,6 +101,7 @@ function ClipInspector({ id }: { id: string }) {
   const asset = assets[clip.assetId];
   const seg = layout.byKey.get(id);
   const isVideo = asset?.kind === "video";
+  const speed = clipSpeed(clip);
 
   const patch = (fn: (c: NonNullable<typeof clip>) => void, coalesce?: string) =>
     update((d) => {
@@ -139,11 +140,50 @@ function ClipInspector({ id }: { id: string }) {
       </Header>
       <Section title="时长">
         <Field label="时长">
-          <NumberInput value={clip.duration} min={0.3} max={isVideo ? Math.max(0.3, (asset?.duration ?? 0) - clip.trimIn) : 60} step={0.05} unit="s" slider onChange={(v) => patch((c) => void (c.duration = v), "clip-dur")} />
+          <NumberInput
+            value={clip.duration}
+            min={0.3}
+            max={isVideo ? Math.max(0.3, ((asset?.duration ?? 0) - clip.trimIn) / speed) : 60}
+            step={0.05}
+            unit="s"
+            slider
+            onChange={(v) => patch((c) => void (c.duration = v), "clip-dur")}
+          />
         </Field>
         {isVideo && (
           <Field label="起点">
-            <NumberInput value={clip.trimIn} min={0} max={Math.max(0, (asset?.duration ?? 0) - 0.3)} step={0.05} unit="s" slider onChange={(v) => patch((c) => void (c.trimIn = v), "clip-trim")} />
+            <NumberInput
+              value={clip.trimIn}
+              min={0}
+              max={Math.max(0, (asset?.duration ?? 0) - clip.duration * speed)}
+              step={0.05}
+              unit="s"
+              slider
+              onChange={(v) => patch((c) => void (c.trimIn = v), "clip-trim")}
+            />
+          </Field>
+        )}
+        {isVideo && (
+          <Field label="倍速" hint={`占用原片 ${(clip.duration * speed).toFixed(1)}s${speed !== 1 ? " · 原声随倍速变调" : ""}`}>
+            <NumberInput
+              value={speed}
+              min={MIN_SPEED}
+              max={MAX_SPEED}
+              step={0.25}
+              digits={2}
+              unit="×"
+              slider
+              onChange={(v) =>
+                patch((c) => {
+                  const prev = clipSpeed(c);
+                  const sourceSpan = c.duration * prev;
+                  const assetDuration = asset?.duration ?? 0;
+                  const maxDuration = Math.max(0.3, (assetDuration - c.trimIn) / Math.max(MIN_SPEED, v));
+                  c.speed = v;
+                  c.duration = Math.max(0.3, Math.min(sourceSpan / Math.max(MIN_SPEED, v), maxDuration));
+                }, "clip-speed")
+              }
+            />
           </Field>
         )}
         <div className="flex gap-1">
@@ -605,4 +645,3 @@ export function NewGroupHint() {
     </div>
   );
 }
-
