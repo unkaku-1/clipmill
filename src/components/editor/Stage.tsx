@@ -5,9 +5,10 @@ import { useEditor, useLayout, getLayout } from "@/store/editor";
 import { transport } from "@/engine/transport";
 import { PreviewSources } from "@/engine/sources";
 import { renderFrame } from "@/engine/render";
+import { activeSegments } from "@/engine/timeline";
 import type { HitBox, RenderContext } from "@/engine/draw";
 import { onFontsLoaded } from "@/lib/fonts";
-import { DESIGN_H, DESIGN_W, FPS, clamp, formatTimecode } from "@/lib/util";
+import { DESIGN_H, DESIGN_W, FPS, MAX_FRAME_SCALE, MIN_FRAME_SCALE, clamp, clipFrame, formatTimecode, frameRect } from "@/lib/util";
 import { IconButton, Select } from "@/components/ui/controls";
 import type { PreviewQuality } from "@/store/editor";
 
@@ -16,6 +17,7 @@ const MAX_AUTO_H = 720;
 const MAX_AUTO_DPR = 1.5;
 
 type DragKind = "logo" | "caption" | "text" | "sub-top" | "sub-bottom";
+type Corner = "nw" | "ne" | "sw" | "se";
 
 const scratchPool = new Map<string, OffscreenCanvas>();
 function scratch(id: string, w: number, h: number) {
@@ -46,8 +48,10 @@ export function Stage() {
   const quality = useEditor((s) => s.previewQuality);
   const setQuality = useEditor((s) => s.setPreviewQuality);
   const exporting = useEditor((s) => s.exporting);
+  const selection = useEditor((s) => s.selection);
 
   const wrapRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sourcesRef = useRef<PreviewSources | null>(null);
   const dirtyRef = useRef(true);
@@ -59,6 +63,7 @@ export function Stage() {
   const qualityRef = useRef(quality);
   const [box, setBox] = useState({ w: 960, h: 540 });
   const [hits, setHits] = useState<HitBox[]>([]);
+  const [activeKeys, setActiveKeys] = useState("");
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(false);
 
@@ -204,13 +209,94 @@ export function Stage() {
     };
   }, []);
 
+  // Re-render only when the playhead crosses into another shot (not every frame).
+  useEffect(() => {
+    const update = (t: number) => {
+      const { a, b } = activeSegments(layoutRef.current, t);
+      const key = `${a?.key ?? ""}|${b?.key ?? ""}`;
+      setActiveKeys((prev) => (prev === key ? prev : key));
+    };
+    update(transport.time);
+    const un = transport.onTime(update);
+    return () => {
+      un();
+    };
+  }, []);
+
   useEffect(() => {
     transport.loop = loop;
   }, [loop]);
 
   /* Dragging on the canvas ----------------------------------------- */
   const dragRef = useRef<{ kind: DragKind; id: string; offsetX: number; offsetY: number } | null>(null);
+  const resizeRef = useRef<{ id: string; rect: { x: number; y: number; w: number; h: number }; locked: boolean } | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+
+  const selectedSeg = selection?.kind === "clip" ? layout.byKey.get(selection.id) ?? null : null;
+  const selectedClip = selectedSeg && activeKeys.split("|").includes(selectedSeg.key) ? selectedSeg.clip ?? null : null;
+  const selectedAsset = selectedClip ? assets[selectedClip.assetId] : null;
+  const resizable = selectedClip && (selectedAsset?.kind === "video" || selectedAsset?.kind === "image") ? selectedClip : null;
+  const resizeRect = resizable ? frameRect(resizable) : null;
+  const designScale = box.w / DESIGN_W;
+
+  const beginResize = (e: React.PointerEvent, corner: Corner) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!resizable) return;
+    const st = useEditor.getState();
+    const start = { id: resizable.id, rect: frameRect(resizable), locked: clipFrame(resizable).locked && !e.shiftKey };
+    resizeRef.current = start;
+    let started = false;
+    const move = (ev: PointerEvent) => {
+      const drag = resizeRef.current;
+      const el = stageRef.current;
+      if (!drag || !el) return;
+      const b = el.getBoundingClientRect();
+      const px = ((ev.clientX - b.left) / b.width) * DESIGN_W;
+      const py = ((ev.clientY - b.top) / b.height) * DESIGN_H;
+      const right = corner === "ne" || corner === "se";
+      const bottom = corner === "sw" || corner === "se";
+      // The opposite corner stays put while the dragged one follows the pointer.
+      const fixedX = right ? drag.rect.x : drag.rect.x + drag.rect.w;
+      const fixedY = bottom ? drag.rect.y : drag.rect.y + drag.rect.h;
+      let sx = Math.abs(px - fixedX) / DESIGN_W;
+      let sy = Math.abs(py - fixedY) / DESIGN_H;
+      if (drag.locked) {
+        const k = clamp(Math.max(sx, sy), MIN_FRAME_SCALE, MAX_FRAME_SCALE);
+        sx = k;
+        sy = k;
+      } else {
+        sx = clamp(sx, MIN_FRAME_SCALE, MAX_FRAME_SCALE);
+        sy = clamp(sy, MIN_FRAME_SCALE, MAX_FRAME_SCALE);
+      }
+      const w = DESIGN_W * sx;
+      const h = DESIGN_H * sy;
+      const nx = right ? fixedX : fixedX - w;
+      const ny = bottom ? fixedY : fixedY - h;
+      if (!started) {
+        started = true;
+        st.beginGesture();
+      }
+      st.update((d) => {
+        for (const g of d.groups) {
+          const c = g.clips.find((x) => x.id === drag.id);
+          if (c) {
+            c.frame = { sx, sy, x: nx + w / 2 - DESIGN_W / 2, y: ny + h / 2 - DESIGN_H / 2, locked: drag.locked };
+            return;
+          }
+        }
+      }, { history: false });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      resizeRef.current = null;
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
 
   const toDesign = (e: React.PointerEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -228,6 +314,11 @@ export function Stage() {
       return;
     }
     const st = useEditor.getState();
+    if (hit.kind === "clip") {
+      st.select({ kind: "clip", id: hit.id });
+      if (transport.playing) transport.pause();
+      return;
+    }
     const anchor =
       hit.kind === "logo"
         ? { x: project.style.brand.logo.marginX, y: project.style.brand.logo.marginY }
@@ -297,12 +388,12 @@ export function Stage() {
   };
 
   const scale = scaleRef.current;
-  const overlays = hits.filter((h) => h.w > 0 && (hover === `${h.kind}:${h.id}` || isSelected(h)));
+  const overlays = hits.filter((h) => h.kind !== "clip" && h.w > 0 && (hover === `${h.kind}:${h.id}` || isSelected(h)));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div ref={wrapRef} className="relative flex min-h-0 flex-1 items-center justify-center bg-[radial-gradient(ellipse_at_center,#1a1613_0%,#100e0c_70%)]">
-        <div className="relative shadow-[0_30px_80px_-20px_rgba(0,0,0,.85)]" style={{ width: box.w, height: box.h }}>
+        <div ref={stageRef} className="relative shadow-[0_30px_80px_-20px_rgba(0,0,0,.85)]" style={{ width: box.w, height: box.h }}>
           <canvas
             ref={canvasRef}
             className="block h-full w-full cursor-default rounded-[3px] bg-black"
@@ -332,6 +423,36 @@ export function Stage() {
               </span>
             </div>
           ))}
+          {resizable && resizeRect && !exporting && (
+            <div className="pointer-events-none absolute inset-0">
+              <div
+                className="absolute border border-safelight/80"
+                style={{
+                  left: resizeRect.x * designScale,
+                  top: resizeRect.y * designScale,
+                  width: resizeRect.w * designScale,
+                  height: resizeRect.h * designScale,
+                }}
+              >
+                <span className="absolute -top-5 left-0 rounded-sm bg-safelight px-1 font-mono text-[10px] whitespace-nowrap text-white">
+                  拖动四角缩放{clipFrame(resizable).locked ? "" : " · 自由"}
+                </span>
+              </div>
+              {CORNERS.map((c) => (
+                <div
+                  key={c.key}
+                  onPointerDown={(e) => beginResize(e, c.key)}
+                  className="pointer-events-auto absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-[3px] border border-white bg-safelight shadow-[0_1px_4px_rgba(0,0,0,.65)]"
+                  style={{
+                    left: (resizeRect.x + c.fx * resizeRect.w) * designScale,
+                    top: (resizeRect.y + c.fy * resizeRect.h) * designScale,
+                    cursor: c.cursor,
+                  }}
+                  title="拖动调整画面大小（默认锁定比例，按住 Shift 自由拉伸）"
+                />
+              ))}
+            </div>
+          )}
           {exporting && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/70 backdrop-blur-sm">
               <div className="rounded-lg border border-line bg-ink-2/90 px-5 py-3 text-center">
@@ -380,7 +501,15 @@ const LABEL: Record<HitBox["kind"], string> = {
   text: "文字",
   "sub-top": "顶部字幕",
   "sub-bottom": "底部字幕",
+  clip: "素材",
 };
+
+const CORNERS: { key: Corner; fx: number; fy: number; cursor: string }[] = [
+  { key: "nw", fx: 0, fy: 0, cursor: "nwse-resize" },
+  { key: "ne", fx: 1, fy: 0, cursor: "nesw-resize" },
+  { key: "sw", fx: 0, fy: 1, cursor: "nesw-resize" },
+  { key: "se", fx: 1, fy: 1, cursor: "nwse-resize" },
+];
 
 function TransportBar({ playing, loop, setLoop }: { playing: boolean; loop: boolean; setLoop: (v: boolean) => void }) {
   const timeRef = useRef<HTMLSpanElement>(null);

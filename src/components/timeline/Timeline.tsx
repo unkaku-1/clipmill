@@ -1,12 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { Captions, ChevronDown, ChevronUp, Layers, Magnet, Music2, Type, ZoomIn, ZoomOut } from "lucide-react";
+import { Captions, ChevronDown, ChevronUp, Eye, EyeOff, Layers, Magnet, Music2, Scissors, Type, ZoomIn, ZoomOut } from "lucide-react";
 import type { AssetMeta, AudioClip, Cue, Group, ID, Project, TextItem } from "@/types/project";
 import type { Layout, Segment } from "@/engine/timeline";
 import { getLayout, useEditor, useLayout } from "@/store/editor";
 import { transport } from "@/engine/transport";
 import { useThumb } from "@/engine/blobs";
-import { addAssetsToGroup, moveClip, moveGroup } from "@/components/editor/actions";
+import { addAssetsToGroup, cutAtPlayhead, moveClip, moveGroup } from "@/components/editor/actions";
 import { ASSET_DRAG_TYPE } from "@/components/editor/dnd";
 import { musicFadeEnd, musicWindow } from "@/engine/music";
 import { clamp, clipSpeed, formatTimecode, snapFrame } from "@/lib/util";
@@ -435,6 +435,22 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
         <span className="px-1 text-[11px] font-semibold tracking-[0.14em] text-fog uppercase">时间线</span>
         <span className="ml-1 font-mono text-[11px] text-fog">{formatTimecode(layout.duration)}</span>
         <div className="flex-1" />
+        <button
+          type="button"
+          onClick={() => useEditor.getState().update((d) => void (d.style.caption.enabled = !d.style.caption.enabled))}
+          className={clsx(
+            "flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] transition-colors",
+            project.style.caption.enabled ? "text-mist hover:bg-ink-4 hover:text-paper" : "text-fog/50 hover:bg-ink-4 hover:text-mist",
+          )}
+          title={project.style.caption.enabled ? "隐藏所有分组小标题" : "显示所有分组小标题"}
+        >
+          {project.style.caption.enabled ? <Eye size={13} /> : <EyeOff size={13} />}
+          小标题
+        </button>
+        <IconButton label="在播放头处剪切（S）" className="h-7 w-7" onClick={() => cutAtPlayhead()}>
+          <Scissors size={14} />
+        </IconButton>
+        <div className="mx-1 h-4 w-px bg-line" />
         <IconButton label={snapOn ? "吸附：开" : "吸附：关"} active={snapOn} className="h-7 w-7" onClick={() => setSnapOn(!snapOn)}>
           <Magnet size={14} />
         </IconButton>
@@ -516,9 +532,38 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
                     }
                   }}
                 >
-                  <div className="sticky left-0 z-40 flex w-[132px] shrink-0 items-center gap-1.5 border-r border-line bg-ink-3 px-2">
+                  <div
+                    className="sticky left-0 z-40 flex w-[132px] shrink-0 items-center gap-1.5 border-r border-line bg-ink-3 px-2"
+                    onPointerDown={(e) => {
+                      if (!row.group) return;
+                      if ((e.target as HTMLElement).closest("button")) return;
+                      e.stopPropagation();
+                      useEditor.getState().setActiveGroup(row.group.id);
+                      useEditor.getState().select({ kind: "group", id: row.group.id });
+                    }}
+                  >
                     <RowIcon kind={row.kind} />
                     <span className="min-w-0 flex-1 truncate text-[11.5px] text-mist">{row.label}</span>
+                    {row.kind === "group" && (
+                      <button
+                        type="button"
+                        className={clsx(
+                          "shrink-0 rounded p-0.5 transition-colors",
+                          row.group!.showCaption ? "text-fog hover:text-paper" : "text-fog/40 hover:text-mist",
+                        )}
+                        title={row.group!.showCaption ? "隐藏本组小标题" : "显示本组小标题"}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          useEditor.getState().update((d) => {
+                            const g = d.groups.find((x) => x.id === row.group!.id);
+                            if (g) g.showCaption = !g.showCaption;
+                          });
+                        }}
+                      >
+                        {row.group!.showCaption ? <Eye size={11} /> : <EyeOff size={11} />}
+                      </button>
+                    )}
                     {row.kind === "group" && (
                       <div className="flex flex-col opacity-60">
                         <button
@@ -552,7 +597,21 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
             {/* Bars layer */}
             <div className="absolute top-0 left-[132px]" style={{ width: contentW - HEADER_W }}>
               {rows.map((row, i) => (
-                <div key={row.key} className="absolute inset-x-0" style={{ top: RULER_H + i * ROW_H, height: ROW_H }} {...assetDropFor(row)}>
+                <div
+                  key={row.key}
+                  className="absolute inset-x-0"
+                  style={{ top: RULER_H + i * ROW_H, height: ROW_H }}
+                  {...assetDropFor(row)}
+                  onPointerDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    transport.pause();
+                    transport.seek(snapTime(timeFromEvent(e.clientX)));
+                    if (row.kind === "group") {
+                      useEditor.getState().setActiveGroup(row.group!.id);
+                      useEditor.getState().select({ kind: "group", id: row.group!.id });
+                    }
+                  }}
+                >
                   <RowBars
                     row={row}
                     layout={layout}
@@ -568,6 +627,8 @@ export function Timeline({ height, onHeightChange }: { height?: number | null; o
                       const t = timeFromEvent(e.clientX);
                       useEditor.getState().select({ kind: "clip", id: seg.key });
                       useEditor.getState().setActiveGroup(seg.group!.id);
+                      // Park the playhead on the shot so the canvas can show and resize it.
+                      if (!transport.playing && (transport.time < seg.start || transport.time >= seg.end)) transport.seek(seg.cutIn);
                       beginDrag({ kind: "clip", clipId: seg.key, fromGroup: seg.group!.id, fromIndex: seg.clipIndex, grabT: t, moved: false, startX: e.clientX, startY: e.clientY });
                     }}
                     onTrimDown={(e, seg, mode) => {

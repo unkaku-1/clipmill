@@ -3,7 +3,7 @@ import { current } from "immer";
 import { useEditor } from "@/store/editor";
 import { transport } from "@/engine/transport";
 import { useDialogs } from "@/components/editor/dialogs";
-import { removeSelected } from "@/components/editor/actions";
+import { cutAtPlayhead, removeSelected } from "@/components/editor/actions";
 
 const isTyping = (el: EventTarget | null) => {
   const t = el as HTMLElement | null;
@@ -69,6 +69,11 @@ export function useEditorShortcuts() {
             }
           });
         }
+        return;
+      }
+      if ((!mod && e.key.toLowerCase() === "s") || (mod && e.key.toLowerCase() === "k")) {
+        e.preventDefault();
+        cutAtPlayhead();
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {

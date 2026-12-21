@@ -6,11 +6,11 @@ import { current } from "immer";
 import { useEditor, useLayout, findClip } from "@/store/editor";
 import { transport } from "@/engine/transport";
 import { MOTIONS, TITLE_TEMPLATES, TRANSITIONS } from "@/engine/catalog";
-import { moveClipBy, removeClips, splitClipAt, updateGroup } from "@/components/editor/actions";
+import { deleteClipSide, moveClipBy, removeClips, splitClipAt, updateGroup } from "@/components/editor/actions";
 import { Button, Field, NumberInput, Section, Segmented, Select, TextArea, TextInput, Toggle } from "@/components/ui/controls";
 import { toast } from "@/components/ui/feedback";
 import { TextStyleEditor } from "@/components/editor/TextStyleEditor";
-import { DESIGN_H, DESIGN_W, MAX_SPEED, MIN_SPEED, clipSpeed, formatTimecode, uid } from "@/lib/util";
+import { DESIGN_H, DESIGN_W, MAX_SPEED, MIN_SPEED, clipFrame, clipSpeed, formatTimecode, uid } from "@/lib/util";
 import { createGroup } from "@/lib/defaults";
 
 export function Inspector() {
@@ -102,6 +102,7 @@ function ClipInspector({ id }: { id: string }) {
   const seg = layout.byKey.get(id);
   const isVideo = asset?.kind === "video";
   const speed = clipSpeed(clip);
+  const frame = clipFrame(clip);
 
   const patch = (fn: (c: NonNullable<typeof clip>) => void, coalesce?: string) =>
     update((d) => {
@@ -131,7 +132,7 @@ function ClipInspector({ id }: { id: string }) {
         }}>
           <Copy size={14} />
         </button>
-        <button className="rounded p-1 text-fog hover:bg-ink-4 hover:text-paper" title="在播放头处拆分" onClick={() => splitClipAt(id, transport.time)}>
+        <button className="rounded p-1 text-fog hover:bg-ink-4 hover:text-paper" title="在播放头处剪切（快捷键 S）" onClick={() => splitClipAt(id, transport.time)}>
           <Scissors size={14} />
         </button>
         <button className="rounded p-1 text-fog hover:text-[#ff8b8f]" title="删除" onClick={() => removeClips([id])}>
@@ -186,6 +187,17 @@ function ClipInspector({ id }: { id: string }) {
             />
           </Field>
         )}
+        <div className="flex flex-wrap gap-1">
+          <Button size="sm" variant="outline" onClick={() => splitClipAt(id, transport.time)} title="在播放头处切成两段（快捷键 S）">
+            <Scissors size={12} /> 在播放头切开
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => deleteClipSide(id, "left")} title="删掉播放头左侧的部分">
+            删左半
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => deleteClipSide(id, "right")} title="删掉播放头右侧的部分">
+            删右半
+          </Button>
+        </div>
         <div className="flex gap-1">
           <Button size="sm" variant="ghost" onClick={() => moveClipBy(id, -1)} title="往前移一位">
             <ArrowLeft size={12} /> 前移
@@ -217,6 +229,18 @@ function ClipInspector({ id }: { id: string }) {
             ]}
           />
         </Field>
+        <Field label="锁定比例">
+          <Toggle checked={frame.locked} onChange={(v) => patch((c) => { c.frame = { ...clipFrame(c), locked: v }; })} label="拖拽四角时保持 16:9" />
+        </Field>
+        <Field label="画面大小">
+          <div className="font-mono text-[11px] text-fog">
+            {Math.round(frame.sx * 100)}% × {Math.round(frame.sy * 100)}%
+          </div>
+        </Field>
+        <Button size="sm" variant="ghost" onClick={() => patch((c) => { c.frame = undefined; })}>
+          重置画面大小
+        </Button>
+        <div className="text-[11px] leading-relaxed text-fog">在画面上拖动四角缩放；按住 Shift 临时自由拉伸。</div>
         {isVideo && asset?.hasAudio && (
           <>
             <Field label="原声">

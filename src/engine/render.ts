@@ -6,7 +6,7 @@ import { drawText, getTextBitmap, drawTextBlock, type Ctx2D } from "@/engine/tex
 import { drawIntro, drawOutro, drawTitle } from "@/engine/scenes";
 import { drawBlurBackdrop, drawFitted, type HitBox, type RenderContext } from "@/engine/draw";
 import { CONCRETE_MOTIONS } from "@/engine/catalog";
-import { DESIGN_H as H, DESIGN_W as W, clamp01, clipSpeed, ease, hashString, lerp } from "@/lib/util";
+import { DESIGN_H as H, DESIGN_W as W, clamp01, clipFrame, clipSpeed, ease, frameRect, hashString, isFullFrame, lerp } from "@/lib/util";
 
 /**
  * Render one frame at time `t`. The context must already be scaled so that
@@ -92,6 +92,11 @@ function drawClip(ctx: Ctx2D, rc: RenderContext, seg: Segment, local: number, du
   const blur = rc.sources.blur(asset.id);
   const isVideo = asset.kind === "video";
   const speed = clipSpeed(clip);
+  const frame = clipFrame(clip);
+  // null means "the shot fills the design frame", which keeps the old fast path.
+  const box = isFullFrame(frame) ? null : frameRect(clip);
+  // Let the editor select the shot by clicking it on the canvas.
+  pushHit(rc, { kind: "clip", id: clip.id, ...(box ?? { x: 0, y: 0, w: W, h: H }) });
   let src = isVideo
     ? rc.sources.video(seg.key, asset.id, clip.trimIn + local * speed, clip.muted ? 0 : clip.volume)
     : rc.sources.image(asset.id);
@@ -138,9 +143,15 @@ function drawClip(ctx: Ctx2D, rc: RenderContext, seg: Segment, local: number, du
       ctx.save();
       ctx.shadowColor = "rgba(0,0,0,0.5)";
       ctx.shadowBlur = 30 * rc.scale;
-      drawFitted(ctx, src, "contain", zoom * 0.94, ox * 0.5, oy * 0.5);
+      drawFitted(ctx, src, "contain", zoom * 0.94, ox * 0.5 * frame.sx, oy * 0.5 * frame.sy, box ?? undefined);
       ctx.restore();
     }
+    return;
+  }
+  if (box) {
+    // A resized shot floats over the brand background (blurred when available).
+    drawBlurBackdrop(ctx, blur, rc.project.style.brand.background, 0.35, 1.15);
+    if (src) drawFitted(ctx, src, "cover", zoom, ox * frame.sx, oy * frame.sy, box);
     return;
   }
   if (!src) src = blur;
