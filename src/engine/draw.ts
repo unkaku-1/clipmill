@@ -22,7 +22,7 @@ export interface FrameSources {
   video(key: string, assetId: ID, sourceTime: number, volume: number): Drawable | null;
 }
 
-export type HitKind = "logo" | "caption" | "text" | "sub-top" | "sub-bottom";
+export type HitKind = "logo" | "caption" | "text" | "sub-top" | "sub-bottom" | "clip";
 
 export interface HitBox {
   kind: HitKind;

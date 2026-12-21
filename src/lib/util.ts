@@ -21,6 +21,43 @@ export function clipSpeed(clip: { speed?: number }): number {
   return Number.isFinite(value) ? clamp(value, MIN_SPEED, MAX_SPEED) : 1;
 }
 
+/** Smallest/largest on-canvas scale for a shot (see Clip.frame). */
+export const MIN_FRAME_SCALE = 0.05;
+export const MAX_FRAME_SCALE = 4;
+
+export interface NormalFrame {
+  sx: number;
+  sy: number;
+  x: number;
+  y: number;
+  locked: boolean;
+}
+
+/** Normalise an optional Clip.frame, tolerating old projects and bad values. */
+export function clipFrame(clip: { frame?: { sx?: number; sy?: number; x?: number; y?: number; locked?: boolean } }): NormalFrame {
+  const f = clip.frame;
+  const num = (v: unknown, fallback: number) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+  return {
+    sx: clamp(num(f?.sx, 1), MIN_FRAME_SCALE, MAX_FRAME_SCALE),
+    sy: clamp(num(f?.sy, 1), MIN_FRAME_SCALE, MAX_FRAME_SCALE),
+    x: num(f?.x, 0),
+    y: num(f?.y, 0),
+    locked: f?.locked !== false,
+  };
+}
+
+export function isFullFrame(f: NormalFrame): boolean {
+  return Math.abs(f.sx - 1) < 1e-6 && Math.abs(f.sy - 1) < 1e-6 && Math.abs(f.x) < 1e-6 && Math.abs(f.y) < 1e-6;
+}
+
+/** The shot rectangle in 1920x1080 design space. */
+export function frameRect(clip: { frame?: { sx?: number; sy?: number; x?: number; y?: number; locked?: boolean } }): { x: number; y: number; w: number; h: number } {
+  const f = clipFrame(clip);
+  const w = DESIGN_W * f.sx;
+  const h = DESIGN_H * f.sy;
+  return { x: (DESIGN_W - w) / 2 + f.x, y: (DESIGN_H - h) / 2 + f.y, w, h };
+}
+
 export function uid(prefix = ""): string {
   // crypto.randomUUID() is only exposed in secure contexts; LAN HTTP still works.
   const raw =

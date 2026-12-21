@@ -238,12 +238,27 @@ export interface Clip {
    * timeline length, so a 2x clip consumes 2x seconds of the source footage.
    */
   speed?: number;
+  /**
+   * Video/image only: on-canvas transform. `sx`/`sy` scale the shot inside the
+   * 1920x1080 design frame (1 = full frame), `x`/`y` shift it in design pixels.
+   * Missing means "fill the frame" (the historical behaviour).
+   */
+  frame?: ClipFrame;
   /** Transition into this clip from the previous shot. */
   transition: Transition;
   motion: MotionType;
   fit: FitMode;
   volume: number;
   muted: boolean;
+}
+
+export interface ClipFrame {
+  sx: number;
+  sy: number;
+  x: number;
+  y: number;
+  /** Corner drags keep the 16:9 ratio unless this is false (or Shift is held). */
+  locked: boolean;
 }
 
 export interface Group {

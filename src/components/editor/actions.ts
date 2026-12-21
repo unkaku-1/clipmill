@@ -139,6 +139,53 @@ export function splitClipAt(clipId: ID, t: number) {
   });
 }
 
+/** Split whichever clip sits under the playhead (or the selected one). */
+export function cutAtPlayhead() {
+  const p = st().project;
+  if (!p) return;
+  const layout = computeLayout(p, st().assets);
+  const t = transport.time;
+  const sel = st().selection;
+  const selected = sel?.kind === "clip" ? layout.byKey.get(sel.id) ?? null : null;
+  const under = layout.clips.find((s) => t > s.start + 0.05 && t < s.end - 0.05) ?? null;
+  const target = under ?? (selected && t > selected.start + 0.05 && t < selected.end - 0.05 ? selected : null);
+  if (!target) {
+    toast("把播放头移到素材中间再剪切", "info");
+    return;
+  }
+  splitClipAt(target.key, t);
+}
+
+/** Drop the part of a clip before/after the playhead (a one-sided cut). */
+export function deleteClipSide(clipId: ID, side: "left" | "right") {
+  const p = st().project;
+  if (!p) return;
+  const layout = computeLayout(p, st().assets);
+  const seg = layout.byKey.get(clipId);
+  if (!seg) return;
+  const t = transport.time;
+  const local = t - seg.start;
+  if (local < 0.2 || seg.end - t < 0.2) {
+    toast("播放头要落在素材中间才能剪切", "info");
+    return;
+  }
+  st().update((d) => {
+    for (const g of d.groups) {
+      const c = g.clips.find((x) => x.id === clipId);
+      if (!c) continue;
+      if (side === "left") {
+        // Keep the right-hand part: move the source in-point with the cut.
+        c.trimIn = Math.max(0, c.trimIn + local * clipSpeed(c));
+        c.duration = Math.max(0.2, c.duration - local);
+      } else {
+        c.duration = Math.max(0.2, local);
+      }
+      break;
+    }
+  });
+  useEditor.getState().select({ kind: "clip", id: clipId });
+}
+
 function computeDurationMap() {
   const { project, assets } = st();
   if (!project) return null;
