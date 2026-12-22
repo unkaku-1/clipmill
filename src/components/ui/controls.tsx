@@ -171,8 +171,12 @@ export function NumberInput({
   const clampV = (v: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v));
   const commit = () => {
     const v = Number(text);
-    if (!Number.isNaN(v)) onChange(clampV(v));
-    else setText(fmt(value));
+    if (!Number.isNaN(v)) {
+      // Show the value that was actually accepted (it may have been clamped).
+      const next = clampV(v);
+      onChange(next);
+      setText(fmt(next));
+    } else setText(fmt(value));
   };
   return (
     <div className="flex items-center gap-2">

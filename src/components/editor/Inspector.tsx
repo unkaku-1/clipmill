@@ -1,12 +1,12 @@
 import { useState } from "react";
 import clsx from "clsx";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, Scissors, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, RotateCcw, Scissors, Trash2 } from "lucide-react";
 import type { MotionType, TransitionType } from "@/types/project";
 import { current } from "immer";
 import { useEditor, useLayout, findClip } from "@/store/editor";
 import { transport } from "@/engine/transport";
 import { MOTIONS, TITLE_TEMPLATES, TRANSITIONS } from "@/engine/catalog";
-import { deleteClipSide, moveClipBy, removeClips, splitClipAt, updateGroup } from "@/components/editor/actions";
+import { deleteClipSide, moveClipBy, removeClips, restoreClipLength, splitClipAt, updateGroup } from "@/components/editor/actions";
 import { Button, Field, NumberInput, Section, Segmented, Select, TextArea, TextInput, Toggle } from "@/components/ui/controls";
 import { toast } from "@/components/ui/feedback";
 import { TextStyleEditor } from "@/components/editor/TextStyleEditor";
@@ -198,6 +198,11 @@ function ClipInspector({ id }: { id: string }) {
             删右半
           </Button>
         </div>
+        {isVideo && (
+          <Button size="sm" variant="ghost" onClick={() => restoreClipLength(id)} title="起点归零，并按当前倍速使用整段原片">
+            <RotateCcw size={12} /> 恢复原始长度
+          </Button>
+        )}
         <div className="flex gap-1">
           <Button size="sm" variant="ghost" onClick={() => moveClipBy(id, -1)} title="往前移一位">
             <ArrowLeft size={12} /> 前移
