@@ -186,6 +186,33 @@ export function deleteClipSide(clipId: ID, side: "left" | "right") {
   useEditor.getState().select({ kind: "clip", id: clipId });
 }
 
+/**
+ * Put a video clip back to the full source: in-point 0 and the whole asset at
+ * the clip's current speed. Images are ignored (they have no source length).
+ */
+export function restoreClipLength(clipId: ID) {
+  const { project, assets } = st();
+  if (!project) return;
+  const found = findClip(project, clipId);
+  if (!found) return;
+  const asset = assets[found.clip.assetId];
+  if (!asset || asset.kind !== "video") return;
+  const source = Number(asset.duration);
+  if (!Number.isFinite(source) || source <= 0) {
+    toast("读取不到原片时长，无法恢复", "error");
+    return;
+  }
+  st().update((d) => {
+    for (const g of d.groups) {
+      const c = g.clips.find((x) => x.id === clipId);
+      if (!c) continue;
+      c.trimIn = 0;
+      c.duration = Math.max(0.3, source / clipSpeed(c));
+      break;
+    }
+  });
+}
+
 function computeDurationMap() {
   const { project, assets } = st();
   if (!project) return null;
