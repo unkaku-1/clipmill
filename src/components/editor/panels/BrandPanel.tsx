@@ -85,7 +85,7 @@ export function BrandPanel() {
               </Button>
             )}
           </div>
-          <input ref={logoInput} type="file" accept="image/*,.svg" className="hidden" onChange={(e) => {
+          <input ref={logoInput} type="file" accept="image/*,.svg,.heic,.heif" className="hidden" onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) void upload(f, "logo");
             e.target.value = "";

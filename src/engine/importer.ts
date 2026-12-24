@@ -5,7 +5,7 @@ import { BLUR_MAX, PEAKS_PER_SECOND, PROXY_MAX, THUMB_MAX, uid } from "@/lib/uti
 
 export class ImportError extends Error {}
 
-const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|avif|svg)$/i;
+const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif|svg)$/i;
 const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv)$/i;
 const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|flac|opus)$/i;
 
@@ -21,7 +21,6 @@ export function detectKind(file: File): AssetKind | null {
 export async function importFile(file: File, forceKind?: AssetKind): Promise<AssetMeta> {
   const kind = forceKind ?? detectKind(file);
   if (!kind) throw new ImportError(`不支持的文件类型：${file.name}`);
-  if (/\.(heic|heif)$/i.test(file.name)) throw new ImportError(`浏览器无法解码 HEIC：${file.name}，请先转成 JPG`);
   const id = uid("a");
   const base: AssetMeta = {
     id,
@@ -101,16 +100,22 @@ async function renderBlur(src: CanvasImageSource, sw: number, sh: number): Promi
 
 async function importImage(file: File, meta: AssetMeta): Promise<AssetMeta> {
   const isSvg = file.type === "image/svg+xml" || /\.svg$/i.test(file.name);
-  const bmp = await decodeImage(file, isSvg);
+  const isHeic = file.type === "image/heic" || file.type === "image/heif" || /\.(heic|heif)$/i.test(file.name);
+  // Browsers cannot natively decode HEIC; convert it to a JPEG once at import
+  // time so preview, thumbnails and export all use the same stored bitmap.
+  let source: Blob = file;
+  if (isHeic) source = await convertHeic(file);
+  const bmp = await decodeImage(source, isSvg);
   try {
     meta.width = bmp.width;
     meta.height = bmp.height;
     const blobs: Partial<Record<BlobVariant, Blob>> = {
-      orig: file,
+      orig: source,
       proxy: await renderVariant(bmp, bmp.width, bmp.height, PROXY_MAX),
       thumb: await renderVariant(bmp, bmp.width, bmp.height, THUMB_MAX, 0.8),
       blur: await renderBlur(bmp, bmp.width, bmp.height),
     };
+    if (isHeic) meta.mime = source.type || "image/jpeg";
     if (isSvg) {
       // Export decodes "orig" with createImageBitmap, which cannot read SVG.
       const c = new OffscreenCanvas(bmp.width, bmp.height);
@@ -122,6 +127,18 @@ async function importImage(file: File, meta: AssetMeta): Promise<AssetMeta> {
     return meta;
   } finally {
     bmp.close();
+  }
+}
+
+async function convertHeic(file: File): Promise<Blob> {
+  try {
+    const { default: heic2any } = await import("heic2any");
+    const out = await heic2any({ blob: file, toType: "image/jpeg", quality: 0.95 });
+    const blob = Array.isArray(out) ? out[0] : out;
+    if (!blob) throw new Error("empty result");
+    return blob;
+  } catch {
+    throw new ImportError(`HEIC 图片解码失败：${file.name}，文件可能已损坏或使用了不支持的 HEIC 变体`);
   }
 }
 
