@@ -99,12 +99,20 @@ async function renderBlur(src: CanvasImageSource, sw: number, sh: number): Promi
 }
 
 async function importImage(file: File, meta: AssetMeta): Promise<AssetMeta> {
-  const isSvg = file.type === "image/svg+xml" || /\.svg$/i.test(file.name);
-  const isHeic = file.type === "image/heic" || file.type === "image/heif" || /\.(heic|heif)$/i.test(file.name);
+  const sniffed = await sniffImage(file);
+  const isSvg = sniffed.kind === "svg" || file.type === "image/svg+xml" || /\.svg$/i.test(file.name);
+  // Trust the bytes first: some cameras/apps save JPEG/PNG data under a .HEIC
+  // name or with an image/heic MIME type. Only run the HEIC decoder when the
+  // file really is an ISO-BMFF HEIF container; otherwise decode it natively.
+  const isHeic =
+    sniffed.kind === "heic" ||
+    (sniffed.kind === "unknown" && (file.type === "image/heic" || file.type === "image/heif" || /\.(heic|heif)$/i.test(file.name)));
   // Browsers cannot natively decode HEIC; convert it to a JPEG once at import
   // time so preview, thumbnails and export all use the same stored bitmap.
   let source: Blob = file;
   if (isHeic) source = await convertHeic(file);
+  else if (sniffed.mime && file.type !== sniffed.mime) source = new Blob([file], { type: sniffed.mime });
+  if (sniffed.mime && !isHeic) meta.mime = sniffed.mime;
   const bmp = await decodeImage(source, isSvg);
   try {
     meta.width = bmp.width;
@@ -138,8 +146,49 @@ async function convertHeic(file: File): Promise<Blob> {
     if (!blob) throw new Error("empty result");
     return blob;
   } catch {
-    throw new ImportError(`HEIC 图片解码失败：${file.name}，文件可能已损坏或使用了不支持的 HEIC 变体`);
+    // Some browsers (Safari / certain platforms) can decode HEIC natively even
+    // when the WASM converter cannot; rasterize it to PNG as a fallback.
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+      try {
+        const c = new OffscreenCanvas(bmp.width, bmp.height);
+        c.getContext("2d")!.drawImage(bmp, 0, 0);
+        return await c.convertToBlob({ type: "image/png" });
+      } finally {
+        bmp.close();
+      }
+    } catch {
+      throw new ImportError(`HEIC 图片解码失败：${file.name}，文件可能已损坏或使用了不支持的 HEIC 变体`);
+    }
   }
+}
+
+/** Identify common image formats from their leading bytes. */
+async function sniffImage(file: Blob): Promise<{ kind: "heic" | "svg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "avif" | "unknown"; mime?: string }> {
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+  } catch {
+    return { kind: "unknown" };
+  }
+  const ascii = (from: number, to: number) => String.fromCharCode(...bytes.slice(from, to));
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return { kind: "jpeg", mime: "image/jpeg" };
+  if (bytes[0] === 0x89 && ascii(1, 4) === "PNG") return { kind: "png", mime: "image/png" };
+  if (ascii(0, 4) === "GIF8") return { kind: "gif", mime: "image/gif" };
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return { kind: "webp", mime: "image/webp" };
+  if (ascii(0, 2) === "BM") return { kind: "bmp", mime: "image/bmp" };
+  if (ascii(4, 8) === "ftyp") {
+    let boxSize = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+    boxSize = Math.min(Math.max(boxSize, 12), bytes.length);
+    const brands: string[] = [];
+    for (let off = 8; off + 4 <= boxSize; off += 4) brands.push(ascii(off, off + 4));
+    const brandSet = new Set(brands);
+    if (brandSet.has("avif") || brandSet.has("avis")) return { kind: "avif", mime: "image/avif" };
+    if (["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs"].some((b) => brandSet.has(b))) return { kind: "heic" };
+    if (brandSet.has("mif1") || brandSet.has("msf1")) return { kind: "heic" };
+  }
+  if (/^\s*(<\?xml[^>]*>\s*)?<svg\b/i.test(new TextDecoder().decode(bytes))) return { kind: "svg", mime: "image/svg+xml" };
+  return { kind: "unknown" };
 }
 
 /* Video ---------------------------------------------------------- */
