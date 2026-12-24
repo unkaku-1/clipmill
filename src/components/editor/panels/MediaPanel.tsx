@@ -77,7 +77,7 @@ export function MediaPanel() {
         <input
           ref={inputRef}
           type="file"
-          accept="image/*,video/*,.heic"
+          accept="image/*,video/*,.heic,.heif"
           multiple
           className="hidden"
           onChange={(e) => {
@@ -102,10 +102,11 @@ export function MediaPanel() {
         {/* Group drop targets: drag a thumbnail here to put it in that group without
             leaving the media panel (the 素材 / 分组 panels are separate tabs). */}
         <div
-          className="flex flex-wrap gap-1"
+          className="flex max-h-[64px] flex-wrap gap-1 overflow-y-auto pr-1"
           onDragOver={(e) => {
             if (isAssetDrag(e)) e.preventDefault();
           }}
+          title="分组较多时可在标签区内滚动"
         >
           {project.groups.length === 0 && <span className="text-[11px] text-fog">还没有分组，先点「新分组」</span>}
           {project.groups.map((g) => (

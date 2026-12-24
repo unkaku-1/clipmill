@@ -17,6 +17,8 @@ import { ExportDialog, OneClickDialog, SubtitlesDialog } from "@/components/edit
 import { useEditorShortcuts } from "@/components/editor/shortcuts";
 import { buildFontTasks, preloadProjectFonts } from "@/lib/preload";
 import { attachTelemetry, detachTelemetry, formatActiveClock, useTelemetry } from "@/lib/telemetry";
+import { addAssetsToGroup } from "@/components/editor/actions";
+import { ASSET_DRAG_TYPE } from "@/components/editor/dnd";
 
 export function Editor() {
   const project = useEditor((s) => s.project)!;
@@ -84,7 +86,21 @@ export function Editor() {
   const saveLabel = saveState === "pending" ? "保存中…" : saveState === "error" ? "保存失败" : saveState === "saved" ? "已自动保存" : "";
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-ink-1">
+    <div
+      className="flex h-full min-h-0 flex-col bg-ink-1"
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes(ASSET_DRAG_TYPE)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes(ASSET_DRAG_TYPE)) return;
+        const assetId = e.dataTransfer.getData(ASSET_DRAG_TYPE);
+        if (!assetId) return;
+        e.preventDefault();
+        addAssetsToGroup([assetId]);
+      }}
+    >
       {/* Top bar */}
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-ink-1 px-3">
         <IconButton label="返回工程列表" onClick={() => void leaveEditor()}>
@@ -228,5 +244,4 @@ function ProjectName() {
     />
   );
 }
-
 
